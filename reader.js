@@ -29,7 +29,6 @@ const unlockKey = document.getElementById("unlock-key");
 const unlockError = document.getElementById("unlock-error");
 const translationPanel = document.getElementById("translation-panel");
 const translationText = document.getElementById("translation-text");
-const closeTranslationPanelButton = document.getElementById("close-translation-panel");
 const readingLayoutSelect = document.getElementById("reading-layout");
 const clearSavedKeyButton = document.getElementById("clear-saved-key-button");
 const clearKeyDialog = document.getElementById("clear-key-dialog");
@@ -52,6 +51,7 @@ const hideFullscreenControlsCheckbox = document.getElementById("hide-fullscreen-
 const THEME_MODE_KEY = "parallel-reader:theme-mode:v1";
 const SOFT_CONTRAST_KEY = "parallel-reader:soft-contrast:v1";
 const READING_LAYOUT_KEY = "parallel-reader:reading-layout:v1";
+const TRANSLATION_PANEL_Y_KEY = "parallel-reader:translation-panel-y:v1";
 const FONT_SIZE_KEY = "parallel-reader:font-size:v1";
 const FONT_FAMILY_KEY = "parallel-reader:font-family:v1";
 const PAGE_MARGIN_KEY = "parallel-reader:page-margin:v1";
@@ -102,6 +102,7 @@ let activeHighlightId = null;
 let editingCommentId = null;
 let selectionUpdateTimer = 0;
 let highlightButtonPressed = false;
+let translationDrag = null;
 
 function saveHistory() {
   backButton.hidden = historyStack.length === 0;
@@ -162,8 +163,66 @@ function isSingleColumn() {
 }
 
 function hideTranslationPanel() {
+  translationDrag = null;
   translationPanel.hidden = true;
   translationText.textContent = "";
+}
+
+function clampTranslationPanelY(centerY) {
+  const viewportHeight = Math.max(1, window.innerHeight);
+  const halfHeight = translationPanel.getBoundingClientRect().height / 2;
+  const margin = 10;
+  const minY = Math.min(viewportHeight / 2, halfHeight + margin);
+  const maxY = Math.max(viewportHeight / 2, viewportHeight - halfHeight - margin);
+  return Math.max(minY, Math.min(maxY, centerY));
+}
+
+function setTranslationPanelY(centerY) {
+  const y = clampTranslationPanelY(centerY);
+  translationPanel.style.top = `${y}px`;
+  return y;
+}
+
+function restoreTranslationPanelPosition() {
+  let ratio = 0.5;
+  try {
+    const value = localStorage.getItem(TRANSLATION_PANEL_Y_KEY);
+    const stored = Number(value);
+    if (value !== null && Number.isFinite(stored) && stored >= 0 && stored <= 1) ratio = stored;
+  } catch {}
+  const y = setTranslationPanelY(ratio * window.innerHeight);
+  try { localStorage.setItem(TRANSLATION_PANEL_Y_KEY, String(y / Math.max(1, window.innerHeight))); } catch {}
+}
+
+function saveTranslationPanelPosition() {
+  const rect = translationPanel.getBoundingClientRect();
+  const ratio = (rect.top + rect.height / 2) / Math.max(1, window.innerHeight);
+  try { localStorage.setItem(TRANSLATION_PANEL_Y_KEY, String(ratio)); } catch {}
+}
+
+function startTranslationPanelDrag(event) {
+  if (event.button !== 0 || translationPanel.hidden) return;
+  const rect = translationPanel.getBoundingClientRect();
+  translationDrag = { pointerId: event.pointerId, startY: event.clientY, centerY: rect.top + rect.height / 2, moved: false };
+  translationPanel.setPointerCapture(event.pointerId);
+  event.preventDefault();
+}
+
+function moveTranslationPanel(event) {
+  if (!translationDrag || event.pointerId !== translationDrag.pointerId) return;
+  const delta = event.clientY - translationDrag.startY;
+  if (!translationDrag.moved && Math.abs(delta) < 5) return;
+  translationDrag.moved = true;
+  setTranslationPanelY(translationDrag.centerY + delta);
+  event.preventDefault();
+}
+
+function finishTranslationPanelPointer(event, canceled = false) {
+  if (!translationDrag || event.pointerId !== translationDrag.pointerId) return;
+  const moved = translationDrag.moved;
+  translationDrag = null;
+  if (moved) saveTranslationPanelPosition();
+  else if (!canceled) hideTranslationPanel();
 }
 
 function updateSourceSentenceInteractions() {
@@ -241,7 +300,17 @@ function initializeControls() {
   const onViewportLayoutChange = () => { if (readingLayoutSelect.value === "auto") applyReadingLayout(); };
   if (singleColumnMedia.addEventListener) singleColumnMedia.addEventListener("change", onViewportLayoutChange);
   else singleColumnMedia.addListener(onViewportLayoutChange);
-  closeTranslationPanelButton.addEventListener("click", hideTranslationPanel);
+  translationPanel.addEventListener("pointerdown", startTranslationPanelDrag);
+  translationPanel.addEventListener("pointermove", moveTranslationPanel);
+  translationPanel.addEventListener("pointerup", finishTranslationPanelPointer);
+  translationPanel.addEventListener("pointercancel", (event) => finishTranslationPanelPointer(event, true));
+  translationPanel.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      hideTranslationPanel();
+    }
+  });
+  window.addEventListener("resize", () => { if (!translationPanel.hidden) restoreTranslationPanelPosition(); }, { passive: true });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !translationPanel.hidden && !document.querySelector("dialog[open]")) hideTranslationPanel();
   });
@@ -463,8 +532,9 @@ function highlightSentence(pairKey, sentenceIndex) {
 function showSentenceTranslation(sourceSentence) {
   const row = sourceSentence.closest(".paragraph-pair");
   const target = row?.querySelector(`.target-sentence[data-sentence-index="${sourceSentence.dataset.sentenceIndex}"]`);
-  translationText.textContent = target?.textContent.trim() || "Translation not available yet.";
+  translationText.textContent = target?.textContent.trim() || "Not available yet.";
   translationPanel.hidden = false;
+  restoreTranslationPanelPosition();
 }
 
 function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
