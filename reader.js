@@ -4,6 +4,7 @@ let bookDataUrl = DATA_URL;
 const POSITION_KEY = "parallel-reader:las-lagrimas:position:v1";
 const ACCESS_KEY_KEY = "parallel-reader:las-lagrimas:access-key:v1";
 const HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:highlights:v1";
+const ENGLISH_HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:english-highlights:v1";
 const PAGE_SIZE = 2048;
 const SCROLL_JUMP_WINDOW_MS = 1800;
 
@@ -815,7 +816,6 @@ function highlightLocation(paragraph, start) {
 }
 
 function buildHighlightDraft(range) {
-  if (!originalUnlocked) return null;
   const paragraph = sourceParagraphForNode(range.startContainer);
   if (!paragraph || sourceParagraphForNode(range.endContainer) !== paragraph) return null;
   const text = range.toString();
@@ -871,9 +871,13 @@ function onReaderSelectionChange() {
   }, 120);
 }
 
+function highlightsStorageKey() {
+  return originalUnlocked ? HIGHLIGHTS_KEY : ENGLISH_HIGHLIGHTS_KEY;
+}
+
 function readSavedHighlights() {
   try {
-    const value = JSON.parse(localStorage.getItem(HIGHLIGHTS_KEY) || "[]");
+    const value = JSON.parse(localStorage.getItem(highlightsStorageKey()) || "[]");
     savedHighlights = Array.isArray(value) ? value.filter((item) =>
       typeof item.id === "string" && typeof item.paragraphId === "string" &&
       Number.isInteger(item.start) && Number.isInteger(item.end) && item.end > item.start &&
@@ -884,7 +888,7 @@ function readSavedHighlights() {
 }
 
 function persistHighlights() {
-  try { localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(savedHighlights)); } catch {}
+  try { localStorage.setItem(highlightsStorageKey(), JSON.stringify(savedHighlights)); } catch {}
 }
 
 function applySavedHighlights() {
@@ -984,10 +988,8 @@ function renderHighlightsList() {
   for (const item of savedHighlights) {
     const row = document.createElement("li");
     row.className = "saved-highlight-item";
-    const jump = document.createElement("button");
-    jump.type = "button";
-    jump.className = "saved-highlight-jump";
-    jump.setAttribute("aria-label", `Go to highlight on page ${item.pageNumber}: ${item.text}`);
+    const content = document.createElement("div");
+    content.className = "saved-highlight-content";
     const created = document.createElement("time");
     created.className = "saved-highlight-time";
     const createdDate = new Date(item.createdAt);
@@ -999,21 +1001,29 @@ function renderHighlightsList() {
     const quote = document.createElement("span");
     quote.className = "saved-highlight-quote";
     quote.textContent = item.text.replace(/\s+/g, " ").trim();
-    jump.append(created, location, quote);
+    content.append(created, location, quote);
     if (item.comment) {
       const comment = document.createElement("span");
       comment.className = "saved-highlight-comment";
       comment.textContent = item.comment;
-      jump.append(comment);
+      content.append(comment);
     }
+    const actions = document.createElement("div");
+    actions.className = "saved-highlight-actions";
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "saved-highlight-action saved-highlight-jump";
+    jump.textContent = "Go to highlight";
+    jump.setAttribute("aria-label", `Go to highlight on page ${item.pageNumber}: ${item.text}`);
     jump.addEventListener("click", () => jumpToHighlight(item));
     const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "saved-highlight-remove";
+    remove.className = "saved-highlight-action saved-highlight-remove";
     remove.textContent = "Delete";
     remove.setAttribute("aria-label", `Delete highlight on page ${item.pageNumber}`);
     remove.addEventListener("click", () => removeSavedHighlight(item.id));
-    row.append(jump, remove);
+    actions.append(jump, remove);
+    row.append(content, actions);
     list.append(row);
   }
   highlightsPanel.append(list);
@@ -1063,7 +1073,7 @@ function savePendingHighlight() {
 
 function getWordSegments(text) {
   if (typeof Intl.Segmenter === "function") {
-    return [...new Intl.Segmenter("es", { granularity: "word" }).segment(text)]
+    return [...new Intl.Segmenter(originalUnlocked ? "es" : "en", { granularity: "word" }).segment(text)]
       .filter((item) => item.isWordLike)
       .map((item) => ({ start: item.index, end: item.index + item.segment.length }));
   }
@@ -1433,17 +1443,13 @@ async function start() {
 
     for (const unit of book.units) reader.append(createUnit(unit));
     updateSourceSentenceInteractions();
-    if (originalUnlocked) applySavedHighlights();
+    applySavedHighlights();
     observeSpanishReadingText();
     autoScrollButton.disabled = false;
     createToc();
-    highlightsDetails.hidden = !originalUnlocked;
-    if (originalUnlocked) {
-      renderHighlightsList();
-      renderHighlightMarkers();
-    } else {
-      highlightsPanel.replaceChildren();
-    }
+    highlightsDetails.hidden = false;
+    renderHighlightsList();
+    renderHighlightMarkers();
     pageAnchors = [...document.querySelectorAll(".page-anchor")];
     createPageNumbers();
     activePageId = pageAnchors[0]?.dataset.pageId || null;
