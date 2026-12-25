@@ -27,7 +27,6 @@ const unlockDialog = document.getElementById("unlock-dialog");
 const unlockForm = document.getElementById("unlock-form");
 const unlockKey = document.getElementById("unlock-key");
 const unlockError = document.getElementById("unlock-error");
-const accessKeyButton = document.getElementById("access-key-button");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
 const themeModeSelect = document.getElementById("theme-mode");
@@ -239,14 +238,6 @@ function initializeControls() {
     applyPreferences();
     try { localStorage.setItem(HIDE_FULLSCREEN_CONTROLS_KEY, String(hideFullscreenControlsCheckbox.checked)); } catch {}
   });
-  accessKeyButton.addEventListener("click", async () => {
-    if (originalUnlocked) {
-      try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
-      location.reload();
-      return;
-    }
-    await enterAccessKey();
-  });
   document.addEventListener("selectionchange", onReaderSelectionChange);
   highlightSelectionButton.addEventListener("mousedown", (event) => event.preventDefault());
   highlightSelectionButton.addEventListener("pointerdown", () => {
@@ -285,17 +276,10 @@ function displayUnitTitle(unit) {
   return originalUnlocked ? (unit.title_es || unit.title_en) : (unit.title_en || unit.title_es);
 }
 
-function updateAccessKeyButton() {
-  accessKeyButton.disabled = !book || !encryptedBookEnvelope;
-  accessKeyButton.textContent = originalUnlocked ? "Forget access key" : "Access key";
-  accessKeyButton.title = originalUnlocked ? "Forget the saved access key" : "Enter an access key to view the Spanish original";
-  accessKeyButton.setAttribute("aria-label", accessKeyButton.title);
-}
-
-function requestBookKey(message = "") {
+function requestBookKey(message = "", prefill = "") {
   unlockError.textContent = message;
   unlockError.hidden = !message;
-  unlockKey.value = "";
+  unlockKey.value = prefill;
   return new Promise((resolve) => {
     const onSubmit = (event) => {
       if (event.submitter?.value === "cancel") return;
@@ -343,27 +327,6 @@ function mergeOriginalBook(originalBook) {
   if (!Array.isArray(originalBook.units) || !originalBook.title_es) throw new Error("Book data mismatch.");
   book = originalBook;
   originalUnlocked = true;
-}
-
-async function enterAccessKey() {
-  if (!encryptedBookEnvelope) return;
-  let message = "";
-  while (true) {
-    const passphrase = await requestBookKey(message);
-    if (passphrase === null) return;
-    try { await decryptBookEnvelope(encryptedBookEnvelope, passphrase); }
-    catch (error) {
-      message = error.message === "Decryption requires HTTPS." ? error.message : "Incorrect access key. Try again.";
-      continue;
-    }
-    try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); }
-    catch {
-      message = "This browser cannot save the access key.";
-      continue;
-    }
-    location.reload();
-    return;
-  }
 }
 
 function textNode(text) { return document.createTextNode(text); }
@@ -1189,15 +1152,27 @@ async function start() {
     } catch {}
     let savedKey = "";
     try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
-    if (savedKey && encryptedBookEnvelope && globalThis.crypto?.subtle) {
-      try {
-        mergeOriginalBook(await decryptBookEnvelope(encryptedBookEnvelope, savedKey));
-      } catch {
-        try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+    if (encryptedBookEnvelope) {
+      let message = "";
+      let candidate = savedKey;
+      while (true) {
+        const passphrase = await requestBookKey(message, candidate);
+        if (passphrase === null) break;
+        try {
+          book = await decryptBookEnvelope(encryptedBookEnvelope, passphrase);
+          originalUnlocked = true;
+          try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch {}
+          break;
+        } catch (error) {
+          if (candidate && passphrase === candidate) {
+            try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+          }
+          candidate = "";
+          message = error.message === "Decryption requires HTTPS." ? error.message : "Incorrect access key. Try again or cancel.";
+        }
       }
     }
     reader.classList.toggle("english-only", !originalUnlocked);
-    updateAccessKeyButton();
     readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
     const title = document.createElement("h1");
