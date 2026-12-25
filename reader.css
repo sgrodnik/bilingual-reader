@@ -94,8 +94,6 @@ body{position:relative;margin:0;color:var(--fg);background:var(--bg);font:16px/1
 #unlock-error{margin:0;color:#b42318;font-size:.85rem}
 #unlock-form button,#access-key-button{font:inherit;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:3px;padding:.4rem .65rem;cursor:pointer}
 .unlock-actions{display:flex;justify-content:flex-end;gap:.5rem}
-#reader.english-only .book-title,#reader.english-only .unit-heading,#reader.english-only .paragraph-pair,#reader.english-only .image-pair{grid-template-columns:minmax(0,1fr)}
-#reader.english-only .source-paragraph,#reader.english-only [lang="es"]{display:none}
 .translation-unavailable{color:var(--muted);font-style:italic}
 #comment-dialog::backdrop{background:#0008}
 #comment-dialog form{display:grid;gap:.75rem}

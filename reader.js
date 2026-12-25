@@ -423,7 +423,7 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
   row.id = `para-${pairKey}`;
   const left = document.createElement("div");
   left.className = "source-paragraph";
-  left.lang = "es";
+  left.lang = originalUnlocked ? "es" : "en";
   left.dataset.unitId = unit.id;
   left.dataset.unitOffset = String(unitOffset);
   const right = document.createElement("div");
@@ -440,13 +440,14 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
 
   paragraph.sentences.forEach((sentence, sentenceIndex) => {
     const marks = marksBySentence.get(sentenceIndex) || [];
-    left.append(createSourceSentence(originalUnlocked ? sentence : "", sentenceIndex, pairKey, originalUnlocked ? marks : []));
+    const englishSentence = paragraph.sentences_en?.[sentenceIndex] ?? "";
+    left.append(createSourceSentence(originalUnlocked ? sentence : englishSentence, sentenceIndex, pairKey, originalUnlocked ? marks : []));
     const target = document.createElement("span");
     target.className = "target-sentence";
     target.dataset.pairKey = pairKey;
     target.dataset.sentenceIndex = String(sentenceIndex);
     if (!originalUnlocked) addSentenceAnchors(target, marks);
-    target.append(textNode(paragraph.sentences_en?.[sentenceIndex] ?? (originalUnlocked ? sentence : "")));
+    target.append(textNode(originalUnlocked ? (paragraph.sentences_en?.[sentenceIndex] ?? sentence) : englishSentence));
     right.append(target);
     if (sentenceIndex < paragraph.sentences.length - 1) {
       left.append(textNode(" "));
@@ -486,8 +487,8 @@ function createUnit(unit) {
   const heading = document.createElement("h2");
   heading.className = "unit-heading";
   const es = document.createElement("span");
-  es.lang = "es";
-  es.textContent = originalUnlocked ? unit.title_es : "";
+  es.lang = originalUnlocked ? "es" : "en";
+  es.textContent = originalUnlocked ? unit.title_es : (unit.title_en || unit.title_es);
   const en = document.createElement("span");
   en.lang = "en";
   en.textContent = unit.title_en || unit.title_es;
@@ -652,6 +653,7 @@ function highlightLocation(paragraph, start) {
 }
 
 function buildHighlightDraft(range) {
+  if (!originalUnlocked) return null;
   const paragraph = sourceParagraphForNode(range.startContainer);
   if (!paragraph || sourceParagraphForNode(range.endContainer) !== paragraph) return null;
   const text = range.toString();
@@ -1200,7 +1202,7 @@ async function start() {
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
     const title = document.createElement("h1");
     title.className = "book-title";
-    const titleEs = document.createElement("span"); titleEs.lang = "es"; titleEs.textContent = originalUnlocked ? book.title_es : "";
+    const titleEs = document.createElement("span"); titleEs.lang = originalUnlocked ? "es" : "en"; titleEs.textContent = originalUnlocked ? book.title_es : (book.title_en || book.title_es);
     const titleEn = document.createElement("span"); titleEn.lang = "en"; titleEn.textContent = book.title_en || book.title_es;
     reader.replaceChildren(title);
     title.append(titleEs, titleEn);
