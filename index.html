@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Bilingual Reader</title>
+  <link rel="stylesheet" href="./reader.css">
+  <script src="./reader.js" defer></script>
+</head>
+<body>
+  <main id="reader" aria-live="polite">
+    <p class="loading">Loading book…</p>
+  </main>
+  <output id="progress-status" class="progress-status" aria-live="polite"></output>
+  <nav class="floating-controls" aria-label="Book navigation">
+    <button id="back-button" type="button" hidden disabled aria-label="Return to previous position" title="Back">←</button>
+    <details id="contents">
+      <summary aria-label="Contents" title="Contents">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg>
+      </summary>
+      <div class="contents-panel" id="contents-panel"></div>
+    </details>
+    <button id="auto-scroll-button" type="button" aria-label="Start auto-scroll" title="Start auto-scroll" aria-pressed="false" disabled>
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path id="auto-scroll-icon-path" d="M5 3.5v13l11-6.5z" fill="currentColor"/></svg>
+    </button>
+    <button id="fullscreen-button" type="button" aria-label="Enter fullscreen" title="Enter fullscreen">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8V3h5M12 3h5v5M17 12v5h-5M8 17H3v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></svg>
+    </button>
+    <details id="settings">
+      <summary aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="9" cy="6" r="2" fill="var(--surface)" stroke="currentColor" stroke-width="1.8"/><circle cx="15" cy="12" r="2" fill="var(--surface)" stroke="currentColor" stroke-width="1.8"/><circle cx="8" cy="18" r="2" fill="var(--surface)" stroke="currentColor" stroke-width="1.8"/></svg>
+      </summary>
+      <div class="settings-panel">
+        <label for="theme-mode">Theme</label>
+        <select id="theme-mode">
+          <option value="system">Automatic (system)</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select>
+        <label><input id="soft-contrast" type="checkbox" checked> Soften contrast</label>
+        <hr class="settings-separator">
+        <label class="setting-slider"><span>Font size <output id="font-size-value">16 px</output></span><input id="reader-font-size" type="range" min="12" max="26" step="1" value="16"></label>
+        <label for="reader-font-family">Font family</label>
+        <select id="reader-font-family">
+          <option value="sans-serif">Sans serif</option>
+          <option value="serif">Serif</option>
+        </select>
+        <label class="setting-slider"><span>Page margins <output id="reader-margin-value">16 px</output></span><input id="reader-margin" type="range" min="4" max="48" step="2" value="16"></label>
+        <label class="setting-slider"><span>Column gap <output id="column-gap-value">20 px</output></span><input id="column-gap" type="range" min="0" max="48" step="2" value="20"></label>
+        <label class="setting-slider"><span>Spanish reading speed <output id="auto-scroll-speed-value">1,200 chars/min</output></span><input id="auto-scroll-speed" type="range" min="300" max="3000" step="100" value="1200"></label>
+        <label><input id="justify-text" type="checkbox"> Justify text</label>
+        <button id="reset-reader-sizes" type="button">Reset sizes</button>
+        <hr class="settings-separator">
+        <label><input id="hide-statistics" type="checkbox"> Hide reading statistics</label>
+        <label><input id="hide-fullscreen-controls" type="checkbox"> Hide all controls in fullscreen mode</label>
+      </div>
+    </details>
+  </nav>
+</body>
+</html>
