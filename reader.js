@@ -416,6 +416,14 @@ function initializeControls() {
     applyPreferences();
     try { localStorage.setItem(HIDE_FULLSCREEN_CONTROLS_KEY, String(hideFullscreenControlsCheckbox.checked)); } catch {}
   });
+  const floatingMenus = [contents, highlightsDetails, document.getElementById("settings")];
+  const closeMenusOutside = (event) => {
+    const path = event.composedPath();
+    for (const menu of floatingMenus) {
+      if (menu.open && !path.includes(menu) && !menu.contains(event.target)) menu.open = false;
+    }
+  };
+  document.addEventListener("click", closeMenusOutside);
   document.addEventListener("selectionchange", onReaderSelectionChange);
   highlightSelectionButton.addEventListener("mousedown", (event) => event.preventDefault());
   highlightSelectionButton.addEventListener("pointerdown", () => {
@@ -943,6 +951,25 @@ function renderHighlightMarkers() {
   }
 }
 
+function formatHighlightCreationTime(timestamp) {
+  if (!Number.isFinite(timestamp)) return "Date unavailable";
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return "Date unavailable";
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  if (sameDay) {
+    const minutes = Math.max(1, Math.floor((Date.now() - timestamp) / 60000));
+    if (minutes < 60) return `${minutes} min ago`;
+    const hours = Math.max(1, Math.floor(minutes / 60));
+    return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
+  }
+  const todayUtc = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const dateUtc = Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+  const days = Math.max(1, Math.floor((todayUtc - dateUtc) / 86400000));
+  const absoluteTime = date.toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  return `${days} ${days === 1 ? "day" : "days"} ago · ${absoluteTime}`;
+}
+
 function renderHighlightsList() {
   highlightsPanel.replaceChildren();
   if (!savedHighlights.length) {
@@ -952,20 +979,27 @@ function renderHighlightsList() {
     highlightsPanel.append(empty);
     return;
   }
+  const list = document.createElement("ol");
+  list.className = "saved-highlights-list";
   for (const item of savedHighlights) {
-    const row = document.createElement("div");
+    const row = document.createElement("li");
     row.className = "saved-highlight-item";
     const jump = document.createElement("button");
     jump.type = "button";
     jump.className = "saved-highlight-jump";
     jump.setAttribute("aria-label", `Go to highlight on page ${item.pageNumber}: ${item.text}`);
+    const created = document.createElement("time");
+    created.className = "saved-highlight-time";
+    const createdDate = new Date(item.createdAt);
+    if (!Number.isNaN(createdDate.getTime())) created.dateTime = createdDate.toISOString();
+    created.textContent = formatHighlightCreationTime(item.createdAt);
+    const location = document.createElement("span");
+    location.className = "saved-highlight-location";
+    location.textContent = `${item.unitTitle} · Page ${item.pageNumber} · ${Math.round(item.pagePosition * 100)}%`;
     const quote = document.createElement("span");
     quote.className = "saved-highlight-quote";
     quote.textContent = item.text.replace(/\s+/g, " ").trim();
-    const location = document.createElement("span");
-    location.className = "saved-highlight-location";
-    location.textContent = `${item.unitTitle} · Page ${item.pageNumber}`;
-    jump.append(quote, location);
+    jump.append(created, location, quote);
     if (item.comment) {
       const comment = document.createElement("span");
       comment.className = "saved-highlight-comment";
@@ -976,12 +1010,13 @@ function renderHighlightsList() {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "saved-highlight-remove";
-    remove.textContent = "×";
-    remove.setAttribute("aria-label", `Remove highlight on page ${item.pageNumber}`);
+    remove.textContent = "Delete";
+    remove.setAttribute("aria-label", `Delete highlight on page ${item.pageNumber}`);
     remove.addEventListener("click", () => removeSavedHighlight(item.id));
     row.append(jump, remove);
-    highlightsPanel.append(row);
+    list.append(row);
   }
+  highlightsPanel.append(list);
 }
 
 function jumpToHighlight(item) {
@@ -1016,7 +1051,7 @@ function removeSavedHighlight(id) {
 function savePendingHighlight() {
   if (!pendingHighlight) return;
   const id = globalThis.crypto?.randomUUID?.() || `highlight-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  savedHighlights.push({ id, ...pendingHighlight });
+  savedHighlights.push({ id, createdAt: Date.now(), ...pendingHighlight });
   highlightButtonPressed = false;
   persistHighlights();
   hideHighlightToolbar();
