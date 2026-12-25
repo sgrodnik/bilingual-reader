@@ -165,8 +165,15 @@ function isSingleColumn() {
   return reader.classList.contains("single-column");
 }
 
-function hideTranslationPanel() {
+function stopTranslationPanelTracking() {
+  window.removeEventListener("pointermove", moveTranslationPanel);
+  window.removeEventListener("pointerup", finishTranslationPanelPointer);
+  window.removeEventListener("pointercancel", cancelTranslationPanelPointer);
   translationDrag = null;
+}
+
+function hideTranslationPanel() {
+  stopTranslationPanelTracking();
   translationPanel.hidden = true;
   translationText.textContent = "";
 }
@@ -207,14 +214,16 @@ function startTranslationPanelDrag(event) {
   if (event.button !== 0 || translationPanel.hidden) return;
   const rect = translationPanel.getBoundingClientRect();
   translationDrag = { pointerId: event.pointerId, startY: event.clientY, centerY: rect.top + rect.height / 2, moved: false };
-  translationPanel.setPointerCapture(event.pointerId);
+  window.addEventListener("pointermove", moveTranslationPanel, { passive: false });
+  window.addEventListener("pointerup", finishTranslationPanelPointer);
+  window.addEventListener("pointercancel", cancelTranslationPanelPointer);
   event.preventDefault();
 }
 
 function moveTranslationPanel(event) {
   if (!translationDrag || event.pointerId !== translationDrag.pointerId) return;
   const delta = event.clientY - translationDrag.startY;
-  if (!translationDrag.moved && Math.abs(delta) < 5) return;
+  if (!translationDrag.moved && Math.abs(delta) < 20) return;
   translationDrag.moved = true;
   setTranslationPanelY(translationDrag.centerY + delta);
   event.preventDefault();
@@ -223,9 +232,13 @@ function moveTranslationPanel(event) {
 function finishTranslationPanelPointer(event, canceled = false) {
   if (!translationDrag || event.pointerId !== translationDrag.pointerId) return;
   const moved = translationDrag.moved;
-  translationDrag = null;
+  stopTranslationPanelTracking();
   if (moved) saveTranslationPanelPosition();
   else if (!canceled) hideTranslationPanel();
+}
+
+function cancelTranslationPanelPointer(event) {
+  finishTranslationPanelPointer(event, true);
 }
 
 function updateSourceSentenceInteractions() {
@@ -304,16 +317,13 @@ function initializeControls() {
   if (singleColumnMedia.addEventListener) singleColumnMedia.addEventListener("change", onViewportLayoutChange);
   else singleColumnMedia.addListener(onViewportLayoutChange);
   translationPanel.addEventListener("pointerdown", startTranslationPanelDrag);
-  translationPanel.addEventListener("pointermove", moveTranslationPanel);
-  translationPanel.addEventListener("pointerup", finishTranslationPanelPointer);
-  translationPanel.addEventListener("pointercancel", (event) => finishTranslationPanelPointer(event, true));
   translationPanel.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
       hideTranslationPanel();
     }
   });
-  window.addEventListener("resize", () => { if (!translationPanel.hidden) restoreTranslationPanelPosition(); }, { passive: true });
+  window.addEventListener("orientationchange", () => { if (!translationPanel.hidden) restoreTranslationPanelPosition(); });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && !translationPanel.hidden && !document.querySelector("dialog[open]")) hideTranslationPanel();
   });
@@ -1311,36 +1321,37 @@ async function start() {
     if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
     book = await response.json();
     bookDataUrl = DATA_URL;
-    try {
-      const encryptedResponse = await fetch(ENCRYPTED_DATA_URL, { cache: "no-store" });
-      if (encryptedResponse.ok) encryptedBookEnvelope = await encryptedResponse.json();
-    } catch {}
     let savedKey = "";
     try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
-    if (encryptedBookEnvelope && savedKey) {
-      try {
-        book = await decryptBookEnvelope(encryptedBookEnvelope, savedKey);
-        originalUnlocked = true;
-      } catch (error) {
-        if (error.message !== "Decryption requires HTTPS.") {
-          try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
-          savedKey = "";
-        }
-      }
-    }
-    if (encryptedBookEnvelope && !originalUnlocked && !savedKey) {
+    let passphrase = savedKey || await requestBookKey();
+    if (passphrase) {
+      const loading = reader.querySelector(".loading");
+      if (loading) loading.textContent = "Unlocking Spanish original…";
       let message = "";
-      while (true) {
-        const passphrase = await requestBookKey(message);
-        if (passphrase === null) break;
+      while (passphrase) {
         try {
+          if (!encryptedBookEnvelope) {
+            const encryptedResponse = await fetch(ENCRYPTED_DATA_URL, { cache: "no-store" });
+            if (!encryptedResponse.ok) throw new Error("Encrypted book request failed.");
+            encryptedBookEnvelope = await encryptedResponse.json();
+          }
           book = await decryptBookEnvelope(encryptedBookEnvelope, passphrase);
           originalUnlocked = true;
           savedKey = passphrase;
           try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch { savedKey = ""; }
           break;
         } catch (error) {
-          message = error.message === "Decryption requires HTTPS." ? error.message : "Incorrect access key. Try again or cancel.";
+          const networkError = error.message === "Encrypted book request failed.";
+          if (savedKey && passphrase === savedKey && !networkError && error.message !== "Decryption requires HTTPS.") {
+            try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+            savedKey = "";
+          }
+          message = error.message === "Decryption requires HTTPS."
+            ? error.message
+            : networkError
+              ? "Could not load the encrypted original. Try again or cancel."
+              : "Incorrect access key. Try again or cancel.";
+          passphrase = await requestBookKey(message);
         }
       }
     }
@@ -1405,5 +1416,12 @@ async function start() {
   }
 }
 
-initializeControls();
-start();
+try {
+  initializeControls();
+  start();
+} catch (error) {
+  const message = document.createElement("p");
+  message.className = "error";
+  message.textContent = `Could not initialize the reader: ${error.message}`;
+  reader.replaceChildren(message);
+}
