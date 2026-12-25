@@ -28,6 +28,15 @@
       <button id="highlight-comment-button" type="button">Comment</button>
     </div>
   </div>
+  <dialog id="unlock-dialog" aria-labelledby="unlock-title">
+    <form id="unlock-form">
+      <h2 id="unlock-title">Unlock book</h2>
+      <p id="unlock-error" aria-live="polite" hidden></p>
+      <label for="unlock-key">Enter the family key</label>
+      <input id="unlock-key" type="password" autocomplete="current-password" required>
+      <button type="submit">Unlock</button>
+    </form>
+  </dialog>
   <dialog id="comment-dialog" aria-labelledby="comment-title">
     <form method="dialog">
       <h2 id="comment-title">Comment</h2>

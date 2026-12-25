@@ -1,4 +1,4 @@
-const DATA_URL = new URL("./book.json", location.href).href;
+const DATA_URL = new URL("./book.json.enc", location.href).href;
 const bookDataUrl = DATA_URL;
 const POSITION_KEY = "parallel-reader:las-lagrimas:position:v1";
 const HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:highlights:v1";
@@ -21,6 +21,10 @@ const highlightCommentButton = document.getElementById("highlight-comment-button
 const commentDialog = document.getElementById("comment-dialog");
 const commentText = document.getElementById("comment-text");
 const commentSaveButton = document.getElementById("comment-save-button");
+const unlockDialog = document.getElementById("unlock-dialog");
+const unlockForm = document.getElementById("unlock-form");
+const unlockKey = document.getElementById("unlock-key");
+const unlockError = document.getElementById("unlock-error");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
 const themeModeSelect = document.getElementById("theme-mode");
@@ -230,6 +234,7 @@ function initializeControls() {
     applyPreferences();
     try { localStorage.setItem(HIDE_FULLSCREEN_CONTROLS_KEY, String(hideFullscreenControlsCheckbox.checked)); } catch {}
   });
+  unlockDialog.addEventListener("cancel", (event) => event.preventDefault());
   document.addEventListener("selectionchange", onReaderSelectionChange);
   highlightSelectionButton.addEventListener("mousedown", (event) => event.preventDefault());
   highlightSelectionButton.addEventListener("pointerdown", () => {
@@ -262,6 +267,53 @@ function initializeControls() {
 
 function resolveBookAsset(path) {
   return new URL(path, bookDataUrl || location.href).href;
+}
+
+function requestBookKey(message = "") {
+  unlockError.textContent = message;
+  unlockError.hidden = !message;
+  unlockKey.value = "";
+  return new Promise((resolve) => {
+    unlockForm.addEventListener("submit", (event) => {
+      event.preventDefault();
+      unlockDialog.close();
+      resolve(unlockKey.value);
+    }, { once: true });
+    if (!unlockDialog.open) unlockDialog.showModal();
+    unlockKey.focus();
+  });
+}
+
+function decodeBase64(value) {
+  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+}
+
+async function decryptBookEnvelope(envelope, passphrase) {
+  if (envelope.version !== 1 || envelope.kdf !== "PBKDF2-SHA-256") throw new Error("Unsupported encrypted book format.");
+  const salt = decodeBase64(envelope.salt);
+  const iv = decodeBase64(envelope.iv);
+  const ciphertext = decodeBase64(envelope.ciphertext);
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(passphrase), "PBKDF2", false, ["deriveKey"]);
+  const key = await crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt, iterations: envelope.iterations, hash: "SHA-256" },
+    material,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["decrypt"],
+  );
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv, tagLength: 128 }, key, ciphertext);
+  return JSON.parse(new TextDecoder().decode(plaintext));
+}
+
+async function unlockBookData(envelope) {
+  if (!globalThis.crypto?.subtle) throw new Error("Book decryption requires a secure HTTPS connection.");
+  if (!envelope || envelope.version !== 1 || envelope.kdf !== "PBKDF2-SHA-256") throw new Error("Unsupported encrypted book format.");
+  let error = "";
+  while (true) {
+    const passphrase = await requestBookKey(error);
+    try { return await decryptBookEnvelope(envelope, passphrase); }
+    catch { error = "Incorrect key or damaged book data. Try again."; }
+  }
 }
 
 function textNode(text) { return document.createTextNode(text); }
@@ -1065,7 +1117,8 @@ async function start() {
   try {
     const response = await fetch(DATA_URL, { cache: "no-store" });
     if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
-    book = await response.json();
+    const envelope = await response.json();
+    book = await unlockBookData(envelope);
     readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
     const title = document.createElement("h1");
