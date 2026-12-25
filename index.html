@@ -40,6 +40,16 @@
       </div>
     </form>
   </dialog>
+  <dialog id="clear-key-dialog" aria-labelledby="clear-key-title">
+    <form method="dialog">
+      <h2 id="clear-key-title">Clear saved key?</h2>
+      <p>This is only for debugging; you do not need to do this for normal use. Clearing the key removes access to the Spanish original until you enter it again. The English text remains available without a key.</p>
+      <div class="unlock-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button id="clear-saved-key-confirm" type="button">Clear saved key</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="comment-dialog" aria-labelledby="comment-title">
     <form method="dialog">
       <h2 id="comment-title">Comment</h2>
@@ -97,6 +107,7 @@
         <hr class="settings-separator">
         <label><input id="hide-statistics" type="checkbox"> Hide reading statistics</label>
         <label><input id="hide-fullscreen-controls" type="checkbox"> Hide all controls in fullscreen mode</label>
+        <button id="clear-saved-key-button" type="button" disabled>Clear saved key</button>
       </div>
     </details>
   </nav>

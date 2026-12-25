@@ -27,6 +27,9 @@ const unlockDialog = document.getElementById("unlock-dialog");
 const unlockForm = document.getElementById("unlock-form");
 const unlockKey = document.getElementById("unlock-key");
 const unlockError = document.getElementById("unlock-error");
+const clearSavedKeyButton = document.getElementById("clear-saved-key-button");
+const clearKeyDialog = document.getElementById("clear-key-dialog");
+const clearSavedKeyConfirmButton = document.getElementById("clear-saved-key-confirm");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
 const themeModeSelect = document.getElementById("theme-mode");
@@ -215,6 +218,12 @@ function initializeControls() {
   window.addEventListener("touchmove", interruptAutoScroll, { passive: true });
   window.addEventListener("keydown", interruptAutoScrollOnKey, true);
   window.addEventListener("pointerdown", interruptAutoScrollOnScrollbar, { passive: true });
+  clearSavedKeyButton.addEventListener("click", () => clearKeyDialog.showModal());
+  clearSavedKeyConfirmButton.addEventListener("click", () => {
+    try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+    clearKeyDialog.close();
+    location.reload();
+  });
   resetReaderSizesButton.addEventListener("click", () => {
     const defaults = defaultReaderSizes();
     fontSizeInput.value = defaults.fontSize;
@@ -1152,26 +1161,34 @@ async function start() {
     } catch {}
     let savedKey = "";
     try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
-    if (encryptedBookEnvelope) {
+    if (encryptedBookEnvelope && savedKey) {
+      try {
+        book = await decryptBookEnvelope(encryptedBookEnvelope, savedKey);
+        originalUnlocked = true;
+      } catch (error) {
+        if (error.message !== "Decryption requires HTTPS.") {
+          try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+          savedKey = "";
+        }
+      }
+    }
+    if (encryptedBookEnvelope && !originalUnlocked && !savedKey) {
       let message = "";
-      let candidate = savedKey;
       while (true) {
-        const passphrase = await requestBookKey(message, candidate);
+        const passphrase = await requestBookKey(message);
         if (passphrase === null) break;
         try {
           book = await decryptBookEnvelope(encryptedBookEnvelope, passphrase);
           originalUnlocked = true;
-          try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch {}
+          savedKey = passphrase;
+          try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch { savedKey = ""; }
           break;
         } catch (error) {
-          if (candidate && passphrase === candidate) {
-            try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
-          }
-          candidate = "";
           message = error.message === "Decryption requires HTTPS." ? error.message : "Incorrect access key. Try again or cancel.";
         }
       }
     }
+    clearSavedKeyButton.disabled = !savedKey;
     reader.classList.toggle("english-only", !originalUnlocked);
     readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
