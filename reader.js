@@ -51,7 +51,7 @@ const hideFullscreenControlsCheckbox = document.getElementById("hide-fullscreen-
 const THEME_MODE_KEY = "parallel-reader:theme-mode:v1";
 const SOFT_CONTRAST_KEY = "parallel-reader:soft-contrast:v1";
 const READING_LAYOUT_KEY = "parallel-reader:reading-layout:v1";
-const TRANSLATION_PANEL_Y_KEY = "parallel-reader:translation-panel-y:v2";
+const TRANSLATION_PANEL_Y_KEY = "parallel-reader:translation-panel-y:v3";
 const FONT_SIZE_KEY = "parallel-reader:font-size:v1";
 const FONT_FAMILY_KEY = "parallel-reader:font-family:v1";
 const PAGE_MARGIN_KEY = "parallel-reader:page-margin:v1";
@@ -103,6 +103,8 @@ let editingCommentId = null;
 let selectionUpdateTimer = 0;
 let highlightButtonPressed = false;
 let translationDrag = null;
+let translationTapCloseTimer = 0;
+let suppressTranslationClick = false;
 
 function saveHistory() {
   backButton.hidden = historyStack.length === 0;
@@ -174,6 +176,8 @@ function stopTranslationPanelTracking() {
 
 function hideTranslationPanel() {
   stopTranslationPanelTracking();
+  clearTimeout(translationTapCloseTimer);
+  translationTapCloseTimer = 0;
   translationPanel.hidden = true;
   translationText.textContent = "";
 }
@@ -189,7 +193,10 @@ function clampTranslationPanelY(centerY) {
 
 function setTranslationPanelY(centerY) {
   const y = clampTranslationPanelY(centerY);
-  translationPanel.style.top = `${y}px`;
+  const halfHeight = translationPanel.getBoundingClientRect().height / 2;
+  translationPanel.style.top = "auto";
+  translationPanel.style.bottom = `${Math.max(0, window.innerHeight - y - halfHeight)}px`;
+  translationPanel.style.transform = "translateX(-50%)";
   return y;
 }
 
@@ -200,24 +207,25 @@ function restoreTranslationPanelPosition() {
     const stored = Number(value);
     if (value !== null && Number.isFinite(stored) && stored >= 0 && stored <= 1) ratio = stored;
   } catch {}
-  const y = setTranslationPanelY(ratio * window.innerHeight);
-  try { localStorage.setItem(TRANSLATION_PANEL_Y_KEY, String(y / Math.max(1, window.innerHeight))); } catch {}
+  const viewportHeight = Math.max(1, window.innerHeight);
+  const y = setTranslationPanelY((1 - ratio) * viewportHeight);
+  try { localStorage.setItem(TRANSLATION_PANEL_Y_KEY, String(1 - y / viewportHeight)); } catch {}
 }
 
 function saveTranslationPanelPosition() {
   const rect = translationPanel.getBoundingClientRect();
-  const ratio = (rect.top + rect.height / 2) / Math.max(1, window.innerHeight);
+  const ratio = 1 - (rect.top + rect.height / 2) / Math.max(1, window.innerHeight);
   try { localStorage.setItem(TRANSLATION_PANEL_Y_KEY, String(ratio)); } catch {}
 }
 
 function startTranslationPanelDrag(event) {
   if (event.button !== 0 || translationPanel.hidden) return;
+  suppressTranslationClick = false;
   const rect = translationPanel.getBoundingClientRect();
   translationDrag = { pointerId: event.pointerId, startY: event.clientY, centerY: rect.top + rect.height / 2, moved: false };
   window.addEventListener("pointermove", moveTranslationPanel, { passive: false });
   window.addEventListener("pointerup", finishTranslationPanelPointer);
   window.addEventListener("pointercancel", cancelTranslationPanelPointer);
-  event.preventDefault();
 }
 
 function moveTranslationPanel(event) {
@@ -233,8 +241,17 @@ function finishTranslationPanelPointer(event, canceled = false) {
   if (!translationDrag || event.pointerId !== translationDrag.pointerId) return;
   const moved = translationDrag.moved;
   stopTranslationPanelTracking();
-  if (moved) saveTranslationPanelPosition();
-  else if (!canceled) hideTranslationPanel();
+  if (moved) {
+    saveTranslationPanelPosition();
+    suppressTranslationClick = true;
+    setTimeout(() => { suppressTranslationClick = false; }, 350);
+  } else if (!canceled) {
+    clearTimeout(translationTapCloseTimer);
+    translationTapCloseTimer = setTimeout(() => {
+      translationTapCloseTimer = 0;
+      if (!translationPanel.hidden) hideTranslationPanel();
+    }, 500);
+  }
 }
 
 function cancelTranslationPanelPointer(event) {
@@ -243,18 +260,10 @@ function cancelTranslationPanelPointer(event) {
 
 function updateSourceSentenceInteractions() {
   for (const sentence of reader.querySelectorAll(".source-sentence")) {
-    const interactive = originalUnlocked || !isSingleColumn();
-    if (!interactive) {
-      sentence.removeAttribute("role");
-      sentence.removeAttribute("tabindex");
-      sentence.removeAttribute("aria-label");
-      sentence.classList.remove("is-interactive");
-      continue;
-    }
     sentence.classList.add("is-interactive");
     sentence.setAttribute("role", "button");
     sentence.tabIndex = 0;
-    const mode = originalUnlocked && isSingleColumn() ? "Show translation for" : "Select";
+    const mode = isSingleColumn() ? "Show translation for" : "Select";
     sentence.setAttribute("aria-label", `${mode} sentence ${Number(sentence.dataset.sentenceIndex) + 1}`);
   }
 }
@@ -317,6 +326,17 @@ function initializeControls() {
   if (singleColumnMedia.addEventListener) singleColumnMedia.addEventListener("change", onViewportLayoutChange);
   else singleColumnMedia.addListener(onViewportLayoutChange);
   translationPanel.addEventListener("pointerdown", startTranslationPanelDrag);
+  translationPanel.addEventListener("click", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    clearTimeout(translationTapCloseTimer);
+    translationTapCloseTimer = 0;
+    if (suppressTranslationClick) {
+      suppressTranslationClick = false;
+      return;
+    }
+    hideTranslationPanel();
+  });
   translationPanel.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
@@ -518,7 +538,7 @@ function createSourceSentence(text, sentenceIndex, pairKey, pageMarks) {
   if (cursor < text.length) span.append(textNode(text.slice(cursor)));
   const activate = () => {
     if (isSingleColumn()) {
-      if (originalUnlocked) showSentenceTranslation(span);
+      showSentenceTranslation(span);
       return;
     }
     highlightSentence(pairKey, sentenceIndex);
