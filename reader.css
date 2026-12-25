@@ -30,7 +30,7 @@ body{position:relative;margin:0;color:var(--fg);background:var(--bg);font:16px/1
 .cover{max-width:12rem;max-height:18rem;object-fit:contain;margin:0 0 1rem}
 .frontmatter-quote .source-paragraph::before,.frontmatter-quote .target-paragraph::before{content:""}
 .progress-status{position:fixed;left:.75rem;bottom:.75rem;z-index:4;max-width:calc(100vw - 9rem);padding:.25rem .35rem;background:var(--surface);color:var(--muted);font-size:.7rem;line-height:1.3}
-.translation-panel{position:fixed;left:50%;top:50%;z-index:7;transform:translate(-50%,-50%);width:min(36rem,calc(100vw - 2rem));max-height:70vh;overflow:auto;padding:.85rem 1rem;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 12px var(--shadow);cursor:grab;touch-action:none;user-select:none}
+.translation-panel{position:fixed;left:50%;top:50%;z-index:7;transform:translate(-50%,-50%);width:min(36rem,calc(100vw - 2rem));max-height:70vh;overflow:auto;padding:.85rem 1rem;color:var(--fg);background:var(--surface);border:1px solid var(--border);border-radius:4px;box-shadow:0 2px 12px var(--shadow);font-size:var(--reader-font-size,16px);font-family:var(--reader-font-family,system-ui,sans-serif);cursor:grab;touch-action:none;user-select:none}
 .translation-panel[hidden]{display:none}
 .translation-panel:active{cursor:grabbing}
 #translation-text{margin:0;line-height:1.5}

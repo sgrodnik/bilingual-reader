@@ -139,10 +139,13 @@ function applyReaderTypography() {
   fontSizeValue.textContent = `${size} px`;
   pageMarginValue.textContent = `${margin} px`;
   columnGapValue.textContent = `${columnGap} px`;
+  const family = FONT_FAMILIES[fontFamilySelect.value] || FONT_FAMILIES["sans-serif"];
+  document.documentElement.style.setProperty("--reader-font-size", `${size}px`);
+  document.documentElement.style.setProperty("--reader-font-family", family);
   reader.style.setProperty("--reader-font-size", `${size}px`);
   reader.style.setProperty("--reader-margin", `${margin}px`);
   reader.style.setProperty("--reader-column-gap", `${columnGap}px`);
-  reader.style.setProperty("--reader-font-family", FONT_FAMILIES[fontFamilySelect.value] || FONT_FAMILIES["sans-serif"]);
+  reader.style.setProperty("--reader-font-family", family);
 }
 
 function applyTheme() {
