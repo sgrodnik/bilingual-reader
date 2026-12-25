@@ -1,6 +1,8 @@
-const DATA_URL = new URL("./book.json.enc", location.href).href;
-const bookDataUrl = DATA_URL;
+const DATA_URL = new URL("./book.json", location.href).href;
+const ENCRYPTED_DATA_URL = new URL("./book.json.enc", location.href).href;
+let bookDataUrl = DATA_URL;
 const POSITION_KEY = "parallel-reader:las-lagrimas:position:v1";
+const ACCESS_KEY_KEY = "parallel-reader:las-lagrimas:access-key:v1";
 const HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:highlights:v1";
 const PAGE_SIZE = 2048;
 const SCROLL_JUMP_WINDOW_MS = 1800;
@@ -25,6 +27,8 @@ const unlockDialog = document.getElementById("unlock-dialog");
 const unlockForm = document.getElementById("unlock-form");
 const unlockKey = document.getElementById("unlock-key");
 const unlockError = document.getElementById("unlock-error");
+const unlockCancelButton = document.getElementById("unlock-cancel-button");
+const accessKeyButton = document.getElementById("access-key-button");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
 const themeModeSelect = document.getElementById("theme-mode");
@@ -60,6 +64,8 @@ const HIDE_STATISTICS_KEY = "parallel-reader:hide-statistics:v1";
 const HIDE_FULLSCREEN_CONTROLS_KEY = "parallel-reader:hide-fullscreen-controls:v1";
 const systemDarkMode = window.matchMedia("(prefers-color-scheme: dark)");
 let book;
+let encryptedBookEnvelope = null;
+let originalUnlocked = false;
 let pageAnchors = [];
 let pageRecords = [];
 let pageLabels = new Map();
@@ -234,7 +240,14 @@ function initializeControls() {
     applyPreferences();
     try { localStorage.setItem(HIDE_FULLSCREEN_CONTROLS_KEY, String(hideFullscreenControlsCheckbox.checked)); } catch {}
   });
-  unlockDialog.addEventListener("cancel", (event) => event.preventDefault());
+  accessKeyButton.addEventListener("click", async () => {
+    if (originalUnlocked) {
+      try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+      location.reload();
+      return;
+    }
+    await enterAccessKey();
+  });
   document.addEventListener("selectionchange", onReaderSelectionChange);
   highlightSelectionButton.addEventListener("mousedown", (event) => event.preventDefault());
   highlightSelectionButton.addEventListener("pointerdown", () => {
@@ -269,17 +282,37 @@ function resolveBookAsset(path) {
   return new URL(path, bookDataUrl || location.href).href;
 }
 
+function displayUnitTitle(unit) {
+  return originalUnlocked ? (unit.title_es || unit.title_en) : (unit.title_en || unit.title_es);
+}
+
+function updateAccessKeyButton() {
+  accessKeyButton.disabled = !book || !encryptedBookEnvelope;
+  accessKeyButton.textContent = originalUnlocked ? "Forget access key" : "Access key";
+  accessKeyButton.title = originalUnlocked ? "Forget the saved access key" : "Enter an access key to view the Spanish original";
+  accessKeyButton.setAttribute("aria-label", accessKeyButton.title);
+}
+
 function requestBookKey(message = "") {
   unlockError.textContent = message;
   unlockError.hidden = !message;
   unlockKey.value = "";
   return new Promise((resolve) => {
-    unlockForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      unlockDialog.close();
-      resolve(unlockKey.value);
-    }, { once: true });
-    if (!unlockDialog.open) unlockDialog.showModal();
+    const finish = (value) => {
+      unlockForm.removeEventListener("submit", onSubmit);
+      unlockCancelButton.removeEventListener("click", onCancel);
+      unlockDialog.removeEventListener("cancel", onEscape);
+      if (unlockDialog.open) unlockDialog.close();
+      unlockKey.value = "";
+      resolve(value);
+    };
+    const onSubmit = (event) => { event.preventDefault(); finish(unlockKey.value); };
+    const onCancel = () => finish(null);
+    const onEscape = (event) => { event.preventDefault(); finish(null); };
+    unlockForm.addEventListener("submit", onSubmit);
+    unlockCancelButton.addEventListener("click", onCancel);
+    unlockDialog.addEventListener("cancel", onEscape);
+    unlockDialog.showModal();
     unlockKey.focus();
   });
 }
@@ -289,6 +322,7 @@ function decodeBase64(value) {
 }
 
 async function decryptBookEnvelope(envelope, passphrase) {
+  if (!globalThis.crypto?.subtle) throw new Error("Decryption requires HTTPS.");
   if (envelope.version !== 1 || envelope.kdf !== "PBKDF2-SHA-256") throw new Error("Unsupported encrypted book format.");
   const salt = decodeBase64(envelope.salt);
   const iv = decodeBase64(envelope.iv);
@@ -305,14 +339,30 @@ async function decryptBookEnvelope(envelope, passphrase) {
   return JSON.parse(new TextDecoder().decode(plaintext));
 }
 
-async function unlockBookData(envelope) {
-  if (!globalThis.crypto?.subtle) throw new Error("Book decryption requires a secure HTTPS connection.");
-  if (!envelope || envelope.version !== 1 || envelope.kdf !== "PBKDF2-SHA-256") throw new Error("Unsupported encrypted book format.");
-  let error = "";
+function mergeOriginalBook(originalBook) {
+  if (!Array.isArray(originalBook.units) || !originalBook.title_es) throw new Error("Book data mismatch.");
+  book = originalBook;
+  originalUnlocked = true;
+}
+
+async function enterAccessKey() {
+  if (!encryptedBookEnvelope) return;
+  let message = "";
   while (true) {
-    const passphrase = await requestBookKey(error);
-    try { return await decryptBookEnvelope(envelope, passphrase); }
-    catch { error = "Incorrect key or damaged book data. Try again."; }
+    const passphrase = await requestBookKey(message);
+    if (passphrase === null) return;
+    try { await decryptBookEnvelope(encryptedBookEnvelope, passphrase); }
+    catch (error) {
+      message = error.message === "Decryption requires HTTPS." ? error.message : "Incorrect access key. Try again.";
+      continue;
+    }
+    try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); }
+    catch {
+      message = "This browser cannot save the access key.";
+      continue;
+    }
+    location.reload();
+    return;
   }
 }
 
@@ -390,12 +440,13 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
 
   paragraph.sentences.forEach((sentence, sentenceIndex) => {
     const marks = marksBySentence.get(sentenceIndex) || [];
-    left.append(createSourceSentence(sentence, sentenceIndex, pairKey, marks));
+    left.append(createSourceSentence(originalUnlocked ? sentence : "", sentenceIndex, pairKey, originalUnlocked ? marks : []));
     const target = document.createElement("span");
     target.className = "target-sentence";
     target.dataset.pairKey = pairKey;
     target.dataset.sentenceIndex = String(sentenceIndex);
-    target.textContent = paragraph.sentences_en?.[sentenceIndex] ?? sentence;
+    if (!originalUnlocked) addSentenceAnchors(target, marks);
+    target.append(textNode(paragraph.sentences_en?.[sentenceIndex] ?? (originalUnlocked ? sentence : "")));
     right.append(target);
     if (sentenceIndex < paragraph.sentences.length - 1) {
       left.append(textNode(" "));
@@ -405,7 +456,7 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
 
   if (!paragraph.sentences.length) {
     const marks = marksBySentence.get(0) || [];
-    addSentenceAnchors(left, marks);
+    addSentenceAnchors(originalUnlocked ? left : right, marks);
   }
   row.append(left, right);
   unitNode.append(row);
@@ -413,18 +464,17 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
   for (const imageUrl of paragraph.images || []) {
     const imageRow = document.createElement("div");
     imageRow.className = "image-pair";
-    const imageColumn = document.createElement("div");
-    imageColumn.className = "source-paragraph";
+    const sourceColumn = document.createElement("div");
+    sourceColumn.className = "source-paragraph";
+    const targetColumn = document.createElement("div");
+    targetColumn.className = "target-paragraph";
     const image = document.createElement("img");
     image.className = "book-image";
     image.src = resolveBookAsset(imageUrl);
     image.alt = "";
     image.loading = "lazy";
-    imageColumn.append(image);
-    const emptyColumn = document.createElement("div");
-    emptyColumn.className = "target-paragraph";
-    emptyColumn.lang = "es";
-    imageRow.append(imageColumn, emptyColumn);
+    (originalUnlocked ? sourceColumn : targetColumn).append(image);
+    imageRow.append(sourceColumn, targetColumn);
     unitNode.append(imageRow);
   }
 }
@@ -437,12 +487,22 @@ function createUnit(unit) {
   heading.className = "unit-heading";
   const es = document.createElement("span");
   es.lang = "es";
-  es.textContent = unit.title_es;
+  es.textContent = originalUnlocked ? unit.title_es : "";
   const en = document.createElement("span");
   en.lang = "en";
-  en.textContent = unit.title_en;
+  en.textContent = unit.title_en || unit.title_es;
+  en.textContent = unit.title_en || unit.title_es;
   heading.append(es, en);
   section.append(heading);
+  const hasEnglishTranslation = unit.paragraphs.some((paragraph) => paragraph.sentences_en?.some((sentence) => sentence.trim()));
+  if (!originalUnlocked && !hasEnglishTranslation) {
+    const notice = document.createElement("p");
+    notice.className = "translation-unavailable";
+    notice.textContent = "English translation not available yet.";
+    for (const page of unit.pages) addSentenceAnchors(notice, [{ id: page.id, global_number: page.global_number }]);
+    section.append(notice);
+    return section;
+  }
   let unitOffset = 0;
   unit.paragraphs.forEach((paragraph, index) => {
     addParagraph(unit, paragraph, index, section, unitOffset);
@@ -469,8 +529,8 @@ function createToc() {
     heading.href = `#${unit.id}`;
     heading.dataset.jump = unit.id;
     const title = document.createElement("span");
-    title.lang = "es";
-    title.textContent = unit.title_es;
+    title.lang = originalUnlocked ? "es" : "en";
+    title.textContent = displayUnitTitle(unit);
     const counts = document.createElement("span");
     counts.className = "toc-counts";
     counts.textContent = `${unit.pages.length} pages · ${unit.words} words`;
@@ -489,8 +549,8 @@ function createToc() {
       link.href = `#${page.id}`;
       link.dataset.jump = page.id;
       link.dataset.pageId = page.id;
-      link.setAttribute("aria-label", `${unit.title_es}, page ${page.number}`);
-      link.title = `${unit.title_es} · page ${page.number}`;
+      link.setAttribute("aria-label", `${displayUnitTitle(unit)}, page ${page.number}`);
+      link.title = `${displayUnitTitle(unit)} · page ${page.number}`;
       link.style.flexBasis = `${page.chars / unit.chars * 100}%`;
       const record = { unit, page, link, bookStart: bookStart + unitStart, unitStart, index: pageRecords.length };
       pageRecords.push(record);
@@ -537,7 +597,7 @@ function updateProgress() {
   const overall = bookCharCount ? ((record.bookStart + fraction * record.page.chars) / bookCharCount) * 100 : 0;
   const inUnit = record.unit.chars ? ((record.unitStart + fraction * record.page.chars) / record.unit.chars) * 100 : 0;
   document.getElementById("progress-status").textContent =
-    `Book ${overall.toFixed(2)}% · Page ${record.page.global_number}/${book.page_count} · ${record.unit.title_es} · Chapter ${inUnit.toFixed(2)}% · Page ${record.page.number}/${record.unit.pages.length}`;
+    `Book ${overall.toFixed(2)}% · Page ${record.page.global_number}/${book.page_count} · ${displayUnitTitle(record.unit)} · Chapter ${inUnit.toFixed(2)}% · Page ${record.page.number}/${record.unit.pages.length}`;
 }
 
 function positionPageNumbers() {
@@ -587,7 +647,7 @@ function highlightLocation(paragraph, start) {
     pageId: record.page.id,
     pageNumber: record.page.global_number,
     pagePosition: Math.max(0, Math.min(1, (unitOffset - record.unitStart) / Math.max(1, record.page.chars))),
-    unitTitle: record.unit.title_es,
+    unitTitle: displayUnitTitle(record.unit),
   };
 }
 
@@ -966,7 +1026,9 @@ function finishScrollGesture() {
 function observeSpanishReadingText() {
   spanishTextObserver?.disconnect();
   visibleSpanishElements = new Set();
-  const selectors = ".source-paragraph, .book-title [lang='es'], .unit-heading [lang='es']";
+  const selectors = originalUnlocked
+    ? ".source-paragraph, .book-title [lang='es'], .unit-heading [lang='es']"
+    : ".target-paragraph, .book-title [lang='en'], .unit-heading [lang='en']";
   spanishReadingElements = [...reader.querySelectorAll(selectors)].map((element) => ({
     element,
     chars: Array.from(element.textContent.trim()).length,
@@ -1117,14 +1179,29 @@ async function start() {
   try {
     const response = await fetch(DATA_URL, { cache: "no-store" });
     if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
-    const envelope = await response.json();
-    book = await unlockBookData(envelope);
+    book = await response.json();
+    bookDataUrl = DATA_URL;
+    try {
+      const encryptedResponse = await fetch(ENCRYPTED_DATA_URL, { cache: "no-store" });
+      if (encryptedResponse.ok) encryptedBookEnvelope = await encryptedResponse.json();
+    } catch {}
+    let savedKey = "";
+    try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
+    if (savedKey && encryptedBookEnvelope && globalThis.crypto?.subtle) {
+      try {
+        mergeOriginalBook(await decryptBookEnvelope(encryptedBookEnvelope, savedKey));
+      } catch {
+        try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+      }
+    }
+    reader.classList.toggle("english-only", !originalUnlocked);
+    updateAccessKeyButton();
     readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
     const title = document.createElement("h1");
     title.className = "book-title";
-    const titleEs = document.createElement("span"); titleEs.lang = "es"; titleEs.textContent = book.title_es;
-    const titleEn = document.createElement("span"); titleEn.lang = "en"; titleEn.textContent = book.title_en;
+    const titleEs = document.createElement("span"); titleEs.lang = "es"; titleEs.textContent = originalUnlocked ? book.title_es : "";
+    const titleEn = document.createElement("span"); titleEn.lang = "en"; titleEn.textContent = book.title_en || book.title_es;
     reader.replaceChildren(title);
     title.append(titleEs, titleEn);
 
@@ -1132,19 +1209,24 @@ async function start() {
       const coverRow = document.createElement("div");
       coverRow.className = "image-pair";
       const left = document.createElement("div"); left.className = "source-paragraph";
-      const img = document.createElement("img"); img.src = resolveBookAsset(book.cover); img.alt = ""; img.className = "book-image cover";
-      left.append(img);
       const right = document.createElement("div"); right.className = "target-paragraph";
+      const img = document.createElement("img"); img.src = resolveBookAsset(book.cover); img.alt = ""; img.className = "book-image cover";
+      (originalUnlocked ? left : right).append(img);
       coverRow.append(left, right); reader.append(coverRow);
     }
 
     for (const unit of book.units) reader.append(createUnit(unit));
-    applySavedHighlights();
+    if (originalUnlocked) applySavedHighlights();
     observeSpanishReadingText();
     autoScrollButton.disabled = false;
     createToc();
-    renderHighlightsList();
-    renderHighlightMarkers();
+    highlightsDetails.hidden = !originalUnlocked;
+    if (originalUnlocked) {
+      renderHighlightsList();
+      renderHighlightMarkers();
+    } else {
+      highlightsPanel.replaceChildren();
+    }
     pageAnchors = [...document.querySelectorAll(".page-anchor")];
     createPageNumbers();
     activePageId = pageAnchors[0]?.dataset.pageId || null;

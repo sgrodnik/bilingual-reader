@@ -30,11 +30,14 @@
   </div>
   <dialog id="unlock-dialog" aria-labelledby="unlock-title">
     <form id="unlock-form">
-      <h2 id="unlock-title">Unlock book</h2>
+      <h2 id="unlock-title">Unlock Spanish original</h2>
       <p id="unlock-error" aria-live="polite" hidden></p>
-      <label for="unlock-key">Enter the family key</label>
+      <label for="unlock-key">Access key</label>
       <input id="unlock-key" type="password" autocomplete="current-password" required>
-      <button type="submit">Unlock</button>
+      <div class="unlock-actions">
+        <button id="unlock-cancel-button" type="button">Cancel</button>
+        <button type="submit">Unlock</button>
+      </div>
     </form>
   </dialog>
   <dialog id="comment-dialog" aria-labelledby="comment-title">
@@ -88,12 +91,14 @@
         </select>
         <label class="setting-slider"><span>Page margins <output id="reader-margin-value">16 px</output></span><input id="reader-margin" type="range" min="4" max="48" step="2" value="16"></label>
         <label class="setting-slider"><span>Column gap <output id="column-gap-value">20 px</output></span><input id="column-gap" type="range" min="0" max="48" step="2" value="20"></label>
-        <label class="setting-slider"><span>Spanish reading speed <output id="auto-scroll-speed-value">1,200 chars/min</output></span><input id="auto-scroll-speed" type="range" min="300" max="3000" step="100" value="1200"></label>
+        <label class="setting-slider"><span>Reading speed <output id="auto-scroll-speed-value">1,200 chars/min</output></span><input id="auto-scroll-speed" type="range" min="300" max="3000" step="100" value="1200"></label>
         <label><input id="justify-text" type="checkbox"> Justify text</label>
         <button id="reset-reader-sizes" type="button">Reset sizes</button>
         <hr class="settings-separator">
         <label><input id="hide-statistics" type="checkbox"> Hide reading statistics</label>
         <label><input id="hide-fullscreen-controls" type="checkbox"> Hide all controls in fullscreen mode</label>
+        <hr class="settings-separator">
+        <button id="access-key-button" type="button" disabled>Access key</button>
       </div>
     </details>
   </nav>
