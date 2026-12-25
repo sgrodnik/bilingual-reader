@@ -1,6 +1,7 @@
 const DATA_URL = new URL("./book.json", location.href).href;
 const bookDataUrl = DATA_URL;
 const POSITION_KEY = "parallel-reader:las-lagrimas:position:v1";
+const HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:highlights:v1";
 const PAGE_SIZE = 2048;
 const SCROLL_JUMP_WINDOW_MS = 1800;
 
@@ -13,6 +14,15 @@ const autoScrollButton = document.getElementById("auto-scroll-button");
 const autoScrollIconPath = document.getElementById("auto-scroll-icon-path");
 const autoScrollSpeedInput = document.getElementById("auto-scroll-speed");
 const autoScrollSpeedValue = document.getElementById("auto-scroll-speed-value");
+const highlightToolbar = document.getElementById("highlight-toolbar");
+const highlightSelectionButton = document.getElementById("highlight-selection-button");
+const highlightEditControls = document.getElementById("highlight-edit-controls");
+const highlightCommentButton = document.getElementById("highlight-comment-button");
+const commentDialog = document.getElementById("comment-dialog");
+const commentText = document.getElementById("comment-text");
+const commentSaveButton = document.getElementById("comment-save-button");
+const highlightsDetails = document.getElementById("highlights");
+const highlightsPanel = document.getElementById("highlights-panel");
 const themeModeSelect = document.getElementById("theme-mode");
 const softContrastCheckbox = document.getElementById("soft-contrast");
 const fontSizeInput = document.getElementById("reader-font-size");
@@ -69,6 +79,12 @@ let autoScrollPixelsPerSecond = 16;
 let spanishReadingElements = [];
 let visibleSpanishElements = new Set();
 let spanishTextObserver = null;
+let savedHighlights = [];
+let pendingHighlight = null;
+let activeHighlightId = null;
+let editingCommentId = null;
+let selectionUpdateTimer = 0;
+let highlightButtonPressed = false;
 
 function saveHistory() {
   backButton.hidden = historyStack.length === 0;
@@ -214,6 +230,25 @@ function initializeControls() {
     applyPreferences();
     try { localStorage.setItem(HIDE_FULLSCREEN_CONTROLS_KEY, String(hideFullscreenControlsCheckbox.checked)); } catch {}
   });
+  document.addEventListener("selectionchange", onReaderSelectionChange);
+  highlightSelectionButton.addEventListener("mousedown", (event) => event.preventDefault());
+  highlightSelectionButton.addEventListener("pointerdown", () => {
+    highlightButtonPressed = true;
+    setTimeout(() => { highlightButtonPressed = false; }, 1000);
+  });
+  highlightSelectionButton.addEventListener("click", savePendingHighlight);
+  document.getElementById("highlight-start-back").addEventListener("click", () => adjustActiveHighlight("start", -1));
+  document.getElementById("highlight-start-forward").addEventListener("click", () => adjustActiveHighlight("start", 1));
+  document.getElementById("highlight-end-back").addEventListener("click", () => adjustActiveHighlight("end", -1));
+  document.getElementById("highlight-end-forward").addEventListener("click", () => adjustActiveHighlight("end", 1));
+  highlightCommentButton.addEventListener("click", openHighlightComment);
+  commentSaveButton.addEventListener("click", saveHighlightComment);
+  commentDialog.addEventListener("close", () => { editingCommentId = null; });
+  document.addEventListener("pointerdown", (event) => {
+    if (!activeHighlightId) return;
+    if (event.target instanceof Element && event.target.closest(".reader-highlight, .highlight-toolbar, #comment-dialog")) return;
+    hideHighlightToolbar();
+  });
   fullscreenButton.disabled = !document.fullscreenEnabled;
   fullscreenButton.addEventListener("click", async () => {
     try {
@@ -279,7 +314,7 @@ function highlightSentence(pairKey, sentenceIndex) {
   activeTarget = target;
 }
 
-function addParagraph(unit, paragraph, paragraphIndex, unitNode) {
+function addParagraph(unit, paragraph, paragraphIndex, unitNode, unitOffset) {
   const pairKey = `${unit.id}-p${paragraphIndex + 1}`;
   const row = document.createElement("div");
   row.className = paragraph.quote ? "paragraph-pair quoted" : "paragraph-pair";
@@ -287,6 +322,8 @@ function addParagraph(unit, paragraph, paragraphIndex, unitNode) {
   const left = document.createElement("div");
   left.className = "source-paragraph";
   left.lang = "es";
+  left.dataset.unitId = unit.id;
+  left.dataset.unitOffset = String(unitOffset);
   const right = document.createElement("div");
   right.className = "target-paragraph";
   right.lang = "en";
@@ -354,7 +391,11 @@ function createUnit(unit) {
   en.textContent = unit.title_en;
   heading.append(es, en);
   section.append(heading);
-  unit.paragraphs.forEach((paragraph, index) => addParagraph(unit, paragraph, index, section));
+  let unitOffset = 0;
+  unit.paragraphs.forEach((paragraph, index) => {
+    addParagraph(unit, paragraph, index, section, unitOffset);
+    unitOffset += paragraph.chars + (index < unit.paragraphs.length - 1 ? 1 : 0);
+  });
   return section;
 }
 
@@ -466,6 +507,331 @@ function createPageNumbers() {
   positionPageNumbers();
   if (window.ResizeObserver) new ResizeObserver(() => requestAnimationFrame(positionPageNumbers)).observe(reader);
   window.addEventListener("resize", () => requestAnimationFrame(positionPageNumbers), { passive: true });
+}
+
+function sourceParagraphForNode(node) {
+  const element = node?.nodeType === Node.ELEMENT_NODE ? node : node?.parentElement;
+  return element?.closest(".source-paragraph") || null;
+}
+
+function textOffsetAt(paragraph, node, offset) {
+  const prefix = document.createRange();
+  prefix.selectNodeContents(paragraph);
+  prefix.setEnd(node, offset);
+  return prefix.toString().length;
+}
+
+function highlightLocation(paragraph, start) {
+  const unitId = paragraph.dataset.unitId;
+  const unitOffset = Number(paragraph.dataset.unitOffset) + start;
+  const records = pageRecords.filter((record) => record.unit.id === unitId);
+  let record = records[0];
+  for (const candidate of records) {
+    if (candidate.unitStart > unitOffset) break;
+    record = candidate;
+  }
+  if (!record) return null;
+  return {
+    pageId: record.page.id,
+    pageNumber: record.page.global_number,
+    pagePosition: Math.max(0, Math.min(1, (unitOffset - record.unitStart) / Math.max(1, record.page.chars))),
+    unitTitle: record.unit.title_es,
+  };
+}
+
+function buildHighlightDraft(range) {
+  const paragraph = sourceParagraphForNode(range.startContainer);
+  if (!paragraph || sourceParagraphForNode(range.endContainer) !== paragraph) return null;
+  const text = range.toString();
+  if (!text.trim()) return null;
+  const start = textOffsetAt(paragraph, range.startContainer, range.startOffset);
+  const end = textOffsetAt(paragraph, range.endContainer, range.endOffset);
+  if (end <= start) return null;
+  const location = highlightLocation(paragraph, start);
+  if (!location) return null;
+  return { paragraphId: paragraph.closest(".paragraph-pair").id, start, end, text, ...location };
+}
+
+function hideHighlightToolbar() {
+  pendingHighlight = null;
+  activeHighlightId = null;
+  highlightToolbar.hidden = true;
+  highlightSelectionButton.hidden = true;
+  highlightEditControls.hidden = true;
+}
+
+function showNewHighlightToolbar(draft) {
+  pendingHighlight = draft;
+  activeHighlightId = null;
+  highlightToolbar.hidden = false;
+  highlightSelectionButton.hidden = false;
+  highlightEditControls.hidden = true;
+}
+
+function showSavedHighlightEditor(id) {
+  if (!savedHighlights.some((item) => item.id === id)) return;
+  pendingHighlight = null;
+  activeHighlightId = id;
+  highlightToolbar.hidden = false;
+  highlightSelectionButton.hidden = true;
+  highlightEditControls.hidden = false;
+  window.getSelection()?.removeAllRanges();
+}
+
+function onReaderSelectionChange() {
+  clearTimeout(selectionUpdateTimer);
+  selectionUpdateTimer = setTimeout(() => {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || !selection.rangeCount) {
+      if (!activeHighlightId && !highlightButtonPressed) hideHighlightToolbar();
+      return;
+    }
+    const draft = buildHighlightDraft(selection.getRangeAt(0));
+    if (!draft) {
+      hideHighlightToolbar();
+      return;
+    }
+    showNewHighlightToolbar(draft);
+  }, 120);
+}
+
+function readSavedHighlights() {
+  try {
+    const value = JSON.parse(localStorage.getItem(HIGHLIGHTS_KEY) || "[]");
+    savedHighlights = Array.isArray(value) ? value.filter((item) =>
+      typeof item.id === "string" && typeof item.paragraphId === "string" &&
+      Number.isInteger(item.start) && Number.isInteger(item.end) && item.end > item.start &&
+      typeof item.text === "string" && typeof item.pageId === "string" &&
+      Number.isFinite(item.pagePosition)
+    ) : [];
+  } catch { savedHighlights = []; }
+}
+
+function persistHighlights() {
+  try { localStorage.setItem(HIGHLIGHTS_KEY, JSON.stringify(savedHighlights)); } catch {}
+}
+
+function applySavedHighlights() {
+  reader.querySelectorAll(".reader-highlight").forEach((mark) => mark.replaceWith(...mark.childNodes));
+  const byParagraph = new Map();
+  for (const item of savedHighlights) {
+    if (!byParagraph.has(item.paragraphId)) byParagraph.set(item.paragraphId, []);
+    byParagraph.get(item.paragraphId).push(item);
+  }
+  for (const paragraph of reader.querySelectorAll(".source-paragraph")) {
+    const intervals = byParagraph.get(paragraph.closest(".paragraph-pair")?.id) || [];
+    if (!intervals.length) continue;
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    let textOffset = 0;
+    for (const node of nodes) {
+      const nodeStart = textOffset;
+      const nodeEnd = nodeStart + node.length;
+      textOffset = nodeEnd;
+      const matching = intervals.filter((item) => item.start < nodeEnd && item.end > nodeStart);
+      if (!matching.length) continue;
+      const points = new Set([0, node.length]);
+      for (const item of matching) {
+        points.add(Math.max(0, item.start - nodeStart));
+        points.add(Math.min(node.length, item.end - nodeStart));
+      }
+      const sorted = [...points].sort((a, b) => a - b);
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < sorted.length - 1; index++) {
+        const from = sorted[index];
+        const to = sorted[index + 1];
+        if (to <= from) continue;
+        const active = matching.filter((item) => item.start < nodeStart + to && item.end > nodeStart + from);
+        const content = node.data.slice(from, to);
+        if (!active.length) fragment.append(textNode(content));
+        else {
+          const mark = document.createElement("mark");
+          mark.className = "reader-highlight";
+          mark.dataset.highlightIds = active.map((item) => item.id).join(" ");
+          mark.textContent = content;
+          mark.addEventListener("click", (event) => {
+            event.stopPropagation();
+            showSavedHighlightEditor(active.at(-1).id);
+          });
+          fragment.append(mark);
+        }
+      }
+      node.replaceWith(fragment);
+    }
+  }
+}
+
+function renderHighlightMarkers() {
+  document.querySelectorAll(".page-highlight-dot").forEach((dot) => dot.remove());
+  for (const item of savedHighlights) {
+    const link = document.querySelector(`.page-link[data-page-id="${CSS.escape(item.pageId)}"]`);
+    if (!link) continue;
+    const dot = document.createElement("span");
+    dot.className = "page-highlight-dot";
+    dot.style.left = `${item.pagePosition * 100}%`;
+    dot.setAttribute("aria-hidden", "true");
+    link.append(dot);
+  }
+}
+
+function renderHighlightsList() {
+  highlightsPanel.replaceChildren();
+  if (!savedHighlights.length) {
+    const empty = document.createElement("p");
+    empty.className = "highlights-empty";
+    empty.textContent = "No highlights yet.";
+    highlightsPanel.append(empty);
+    return;
+  }
+  for (const item of savedHighlights) {
+    const row = document.createElement("div");
+    row.className = "saved-highlight-item";
+    const jump = document.createElement("button");
+    jump.type = "button";
+    jump.className = "saved-highlight-jump";
+    jump.setAttribute("aria-label", `Go to highlight on page ${item.pageNumber}: ${item.text}`);
+    const quote = document.createElement("span");
+    quote.className = "saved-highlight-quote";
+    quote.textContent = item.text.replace(/\s+/g, " ").trim();
+    const location = document.createElement("span");
+    location.className = "saved-highlight-location";
+    location.textContent = `${item.unitTitle} · Page ${item.pageNumber}`;
+    jump.append(quote, location);
+    if (item.comment) {
+      const comment = document.createElement("span");
+      comment.className = "saved-highlight-comment";
+      comment.textContent = item.comment;
+      jump.append(comment);
+    }
+    jump.addEventListener("click", () => jumpToHighlight(item));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "saved-highlight-remove";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", `Remove highlight on page ${item.pageNumber}`);
+    remove.addEventListener("click", () => removeSavedHighlight(item.id));
+    row.append(jump, remove);
+    highlightsPanel.append(row);
+  }
+}
+
+function jumpToHighlight(item) {
+  const target = [...reader.querySelectorAll(".reader-highlight")].find((mark) => mark.dataset.highlightIds.split(" ").includes(item.id));
+  if (!target) return;
+  hideHighlightToolbar();
+  if (autoScrollActive) stopAutoScroll();
+  const currentId = currentAnchor()?.dataset.pageId || activePageId;
+  const from = pageRecordForTarget(currentId);
+  const to = pageRecordForTarget(item.pageId);
+  if (from && to && Math.abs(to.index - from.index) > 1) pushHistory(currentId);
+  clearTimeout(scrollGestureTimer);
+  scrollGesture = null;
+  scrollSuppressed = true;
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  highlightsDetails.open = false;
+  contents.open = false;
+  history.replaceState(null, "", `#${encodeURIComponent(item.pageId)}`);
+  scheduleScrollRelease(900);
+}
+
+function removeSavedHighlight(id) {
+  if (!window.confirm("Delete this highlight?")) return;
+  if (activeHighlightId === id) hideHighlightToolbar();
+  savedHighlights = savedHighlights.filter((item) => item.id !== id);
+  persistHighlights();
+  applySavedHighlights();
+  renderHighlightsList();
+  renderHighlightMarkers();
+}
+
+function savePendingHighlight() {
+  if (!pendingHighlight) return;
+  const id = globalThis.crypto?.randomUUID?.() || `highlight-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  savedHighlights.push({ id, ...pendingHighlight });
+  highlightButtonPressed = false;
+  persistHighlights();
+  hideHighlightToolbar();
+  window.getSelection()?.removeAllRanges();
+  applySavedHighlights();
+  renderHighlightsList();
+  renderHighlightMarkers();
+}
+
+function getWordSegments(text) {
+  if (typeof Intl.Segmenter === "function") {
+    return [...new Intl.Segmenter("es", { granularity: "word" }).segment(text)]
+      .filter((item) => item.isWordLike)
+      .map((item) => ({ start: item.index, end: item.index + item.segment.length }));
+  }
+  return [...text.matchAll(/[\p{L}\p{M}\p{N}]+(?:['’][\p{L}\p{M}\p{N}]+)*/gu)]
+    .map((item) => ({ start: item.index, end: item.index + item[0].length }));
+}
+
+function adjustActiveHighlight(edge, direction) {
+  const item = savedHighlights.find((entry) => entry.id === activeHighlightId);
+  if (!item) return;
+  const row = document.getElementById(item.paragraphId);
+  const paragraph = row?.querySelector(".source-paragraph");
+  if (!paragraph) return;
+  const text = paragraph.textContent;
+  const words = getWordSegments(text);
+  let start = item.start;
+  let end = item.end;
+
+  if (edge === "start" && direction < 0) {
+    const inside = words.find((word) => word.start < start && word.end > start);
+    const previous = inside || [...words].reverse().find((word) => word.end <= start);
+    if (previous) start = previous.start;
+  } else if (edge === "start") {
+    const current = words.find((word) => word.end > start && word.start < end);
+    const next = current && words.find((word) => word.start >= current.end && word.start < end);
+    if (next) start = next.start;
+  } else if (direction < 0) {
+    const last = [...words].reverse().find((word) => word.start < end && word.end > start);
+    if (last) {
+      end = last.start;
+      while (end > start && /\s/u.test(text[end - 1])) end--;
+    }
+  } else {
+    const next = words.find((word) => word.end > end);
+    if (next) {
+      end = next.end;
+      while (end < text.length && ".,;:!?…»”’)}]".includes(text[end])) end++;
+    }
+  }
+
+  if (start >= end || (start === item.start && end === item.end)) return;
+  const location = highlightLocation(paragraph, start);
+  if (!location) return;
+  item.start = start;
+  item.end = end;
+  item.text = text.slice(start, end);
+  Object.assign(item, location);
+  persistHighlights();
+  applySavedHighlights();
+  renderHighlightsList();
+  renderHighlightMarkers();
+}
+
+function openHighlightComment() {
+  const item = savedHighlights.find((entry) => entry.id === activeHighlightId);
+  if (!item) return;
+  editingCommentId = item.id;
+  commentText.value = item.comment || "";
+  commentDialog.showModal();
+  commentText.focus();
+}
+
+function saveHighlightComment() {
+  const item = savedHighlights.find((entry) => entry.id === editingCommentId);
+  if (!item) return;
+  const value = commentText.value.trim();
+  if (value) item.comment = value;
+  else delete item.comment;
+  persistHighlights();
+  renderHighlightsList();
+  commentDialog.close();
 }
 
 function storePosition() {
@@ -700,6 +1066,7 @@ async function start() {
     const response = await fetch(DATA_URL, { cache: "no-store" });
     if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
     book = await response.json();
+    readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
     const title = document.createElement("h1");
     title.className = "book-title";
@@ -719,9 +1086,12 @@ async function start() {
     }
 
     for (const unit of book.units) reader.append(createUnit(unit));
+    applySavedHighlights();
     observeSpanishReadingText();
     autoScrollButton.disabled = false;
     createToc();
+    renderHighlightsList();
+    renderHighlightMarkers();
     pageAnchors = [...document.querySelectorAll(".page-anchor")];
     createPageNumbers();
     activePageId = pageAnchors[0]?.dataset.pageId || null;

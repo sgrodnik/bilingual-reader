@@ -12,6 +12,32 @@
     <p class="loading">Loading book…</p>
   </main>
   <output id="progress-status" class="progress-status" aria-live="polite"></output>
+  <div id="highlight-toolbar" class="highlight-toolbar" hidden>
+    <button id="highlight-selection-button" type="button" hidden>Highlight</button>
+    <div id="highlight-edit-controls" class="highlight-edit-controls" hidden>
+      <div class="highlight-boundary-group" aria-label="Adjust selection start">
+        <span>Start</span>
+        <button id="highlight-start-back" type="button" aria-label="Extend start by one word" title="Extend start by one word">←</button>
+        <button id="highlight-start-forward" type="button" aria-label="Move start forward one word" title="Move start forward one word">→</button>
+      </div>
+      <div class="highlight-boundary-group" aria-label="Adjust selection end">
+        <span>End</span>
+        <button id="highlight-end-back" type="button" aria-label="Move end back one word" title="Move end back one word">←</button>
+        <button id="highlight-end-forward" type="button" aria-label="Extend end by one word" title="Extend end by one word">→</button>
+      </div>
+      <button id="highlight-comment-button" type="button">Comment</button>
+    </div>
+  </div>
+  <dialog id="comment-dialog" aria-labelledby="comment-title">
+    <form method="dialog">
+      <h2 id="comment-title">Comment</h2>
+      <textarea id="comment-text" rows="5" aria-label="Comment on this highlight"></textarea>
+      <div class="comment-actions">
+        <button type="submit" value="cancel">Cancel</button>
+        <button id="comment-save-button" type="button">Save</button>
+      </div>
+    </form>
+  </dialog>
   <nav class="floating-controls" aria-label="Book navigation">
     <button id="back-button" type="button" hidden disabled aria-label="Return to previous position" title="Back">←</button>
     <details id="contents">
@@ -19,6 +45,12 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="4.5" cy="6" r="1" fill="currentColor"/><circle cx="4.5" cy="12" r="1" fill="currentColor"/><circle cx="4.5" cy="18" r="1" fill="currentColor"/></svg>
       </summary>
       <div class="contents-panel" id="contents-panel"></div>
+    </details>
+    <details id="highlights">
+      <summary aria-label="Highlights" title="Highlights">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3.5h10v17l-5-3.5-5 3.5v-17z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+      </summary>
+      <div class="highlights-panel" id="highlights-panel"></div>
     </details>
     <button id="auto-scroll-button" type="button" aria-label="Start auto-scroll" title="Start auto-scroll" aria-pressed="false" disabled>
       <svg viewBox="0 0 20 20" aria-hidden="true"><path id="auto-scroll-icon-path" d="M5 3.5v13l11-6.5z" fill="currentColor"/></svg>
