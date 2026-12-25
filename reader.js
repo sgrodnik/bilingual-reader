@@ -27,7 +27,6 @@ const unlockDialog = document.getElementById("unlock-dialog");
 const unlockForm = document.getElementById("unlock-form");
 const unlockKey = document.getElementById("unlock-key");
 const unlockError = document.getElementById("unlock-error");
-const unlockCancelButton = document.getElementById("unlock-cancel-button");
 const accessKeyButton = document.getElementById("access-key-button");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
@@ -298,20 +297,21 @@ function requestBookKey(message = "") {
   unlockError.hidden = !message;
   unlockKey.value = "";
   return new Promise((resolve) => {
-    const finish = (value) => {
-      unlockForm.removeEventListener("submit", onSubmit);
-      unlockCancelButton.removeEventListener("click", onCancel);
-      unlockDialog.removeEventListener("cancel", onEscape);
-      if (unlockDialog.open) unlockDialog.close();
-      unlockKey.value = "";
-      resolve(value);
+    const onSubmit = (event) => {
+      if (event.submitter?.value === "cancel") return;
+      event.preventDefault();
+      unlockDialog.returnValue = "unlock";
+      unlockDialog.close();
     };
-    const onSubmit = (event) => { event.preventDefault(); finish(unlockKey.value); };
-    const onCancel = () => finish(null);
-    const onEscape = (event) => { event.preventDefault(); finish(null); };
+    const onClose = () => {
+      const passphrase = unlockDialog.returnValue === "unlock" ? unlockKey.value : null;
+      unlockForm.removeEventListener("submit", onSubmit);
+      unlockKey.value = "";
+      resolve(passphrase);
+    };
+    unlockDialog.returnValue = "cancel";
     unlockForm.addEventListener("submit", onSubmit);
-    unlockCancelButton.addEventListener("click", onCancel);
-    unlockDialog.addEventListener("cancel", onEscape);
+    unlockDialog.addEventListener("close", onClose, { once: true });
     unlockDialog.showModal();
     unlockKey.focus();
   });

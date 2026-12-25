@@ -35,8 +35,8 @@
       <label for="unlock-key">Access key</label>
       <input id="unlock-key" type="password" autocomplete="current-password" required>
       <div class="unlock-actions">
-        <button id="unlock-cancel-button" type="button">Cancel</button>
-        <button type="submit">Unlock</button>
+        <button id="unlock-cancel-button" type="submit" formmethod="dialog" value="cancel" formnovalidate>Cancel</button>
+        <button type="submit" value="unlock">Unlock</button>
       </div>
     </form>
   </dialog>
@@ -91,7 +91,7 @@
         </select>
         <label class="setting-slider"><span>Page margins <output id="reader-margin-value">16 px</output></span><input id="reader-margin" type="range" min="4" max="48" step="2" value="16"></label>
         <label class="setting-slider"><span>Column gap <output id="column-gap-value">20 px</output></span><input id="column-gap" type="range" min="0" max="48" step="2" value="20"></label>
-        <label class="setting-slider"><span>Reading speed <output id="auto-scroll-speed-value">1,200 chars/min</output></span><input id="auto-scroll-speed" type="range" min="300" max="3000" step="100" value="1200"></label>
+        <label class="setting-slider"><span>Auto-scroll speed <output id="auto-scroll-speed-value">1,200 chars/min</output></span><input id="auto-scroll-speed" type="range" min="300" max="3000" step="100" value="1200"></label>
         <label><input id="justify-text" type="checkbox"> Justify text</label>
         <button id="reset-reader-sizes" type="button">Reset sizes</button>
         <hr class="settings-separator">
