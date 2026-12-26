@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Bilingual Reader</title>
-  <link rel="stylesheet" href="./reader.css?v=11">
-  <script src="./reader.js?v=11" defer></script>
+  <link rel="stylesheet" href="./reader.css?v=12">
+  <script src="./reader.js?v=12" defer></script>
 </head>
 <body>
   <main id="reader" aria-live="polite">
@@ -63,7 +63,19 @@
       </div>
     </form>
   </dialog>
+  <dialog id="library-dialog" aria-labelledby="library-title">
+    <div class="library-dialog-content">
+      <header class="library-header"><h2 id="library-title">Library</h2><button id="library-close-button" type="button">Close</button></header>
+      <ul id="library-list" class="library-list"></ul>
+      <label class="library-import">Import JSON book<input id="book-file-input" type="file" accept=".json,application/json"></label>
+      <p class="library-note">Imported books stay in this browser; they are not uploaded or encrypted.</p>
+      <p id="library-status" aria-live="polite"></p>
+    </div>
+  </dialog>
   <nav class="floating-controls" aria-label="Book navigation">
+    <button id="library-button" type="button" hidden aria-label="Library" title="Library">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 5.5c3.2-.8 6.1-.2 8.5 1.6v12c-2.4-1.8-5.3-2.4-8.5-1.6zM20.5 5.5c-3.2-.8-6.1-.2-8.5 1.6v12c2.4-1.8 5.3-2.4 8.5-1.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+    </button>
     <button id="back-button" type="button" hidden disabled aria-label="Return to previous position" title="Back">←</button>
     <details id="contents">
       <summary aria-label="Contents" title="Contents">

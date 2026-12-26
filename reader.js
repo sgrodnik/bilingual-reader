@@ -1,6 +1,13 @@
 const DATA_URL = new URL("./book.json", location.href).href;
 const ENCRYPTED_DATA_URL = new URL("./book.json.enc", location.href).href;
+const BUILTIN_BOOK_ID = "las-lagrimas";
+const ACTIVE_BOOK_KEY = "parallel-reader:active-book:v1";
+const LIBRARY_DB_NAME = "parallel-reader-library";
+const LIBRARY_DB_VERSION = 1;
+const LIBRARY_BOOKS_STORE = "books";
 let bookDataUrl = DATA_URL;
+let activeBookId = BUILTIN_BOOK_ID;
+let libraryDatabasePromise = null;
 const POSITION_KEY = "parallel-reader:las-lagrimas:position:v1";
 const ACCESS_KEY_KEY = "parallel-reader:las-lagrimas:access-key:v1";
 const HIGHLIGHTS_KEY = "parallel-reader:las-lagrimas:highlights:v1";
@@ -36,6 +43,12 @@ const clearKeyDialog = document.getElementById("clear-key-dialog");
 const clearSavedKeyConfirmButton = document.getElementById("clear-saved-key-confirm");
 const highlightsDetails = document.getElementById("highlights");
 const highlightsPanel = document.getElementById("highlights-panel");
+const libraryButton = document.getElementById("library-button");
+const libraryDialog = document.getElementById("library-dialog");
+const libraryCloseButton = document.getElementById("library-close-button");
+const libraryList = document.getElementById("library-list");
+const libraryStatus = document.getElementById("library-status");
+const bookFileInput = document.getElementById("book-file-input");
 const themeModeSelect = document.getElementById("theme-mode");
 const softContrastCheckbox = document.getElementById("soft-contrast");
 const fontSizeInput = document.getElementById("reader-font-size");
@@ -124,6 +137,241 @@ function readNumberPreference(key, defaultValue, min, max) {
     const value = Number(localStorage.getItem(key));
     return Number.isFinite(value) && localStorage.getItem(key) !== null ? Math.max(min, Math.min(max, value)) : defaultValue;
   } catch { return defaultValue; }
+}
+
+function openLibraryDatabase() {
+  if (!window.indexedDB) return Promise.reject(new Error("This browser does not support IndexedDB."));
+  if (!libraryDatabasePromise) {
+    libraryDatabasePromise = new Promise((resolve, reject) => {
+      const request = indexedDB.open(LIBRARY_DB_NAME, LIBRARY_DB_VERSION);
+      request.onupgradeneeded = () => {
+        if (!request.result.objectStoreNames.contains(LIBRARY_BOOKS_STORE)) {
+          request.result.createObjectStore(LIBRARY_BOOKS_STORE, { keyPath: "id" });
+        }
+      };
+      request.onsuccess = () => {
+        request.result.onversionchange = () => request.result.close();
+        resolve(request.result);
+      };
+      request.onerror = () => reject(request.error || new Error("Could not open the local book library."));
+    }).catch((error) => {
+      libraryDatabasePromise = null;
+      throw error;
+    });
+  }
+  return libraryDatabasePromise;
+}
+
+async function getStoredBook(id) {
+  const db = await openLibraryDatabase();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(LIBRARY_BOOKS_STORE, "readonly").objectStore(LIBRARY_BOOKS_STORE).get(id);
+    request.onsuccess = () => resolve(request.result || null);
+    request.onerror = () => reject(request.error || new Error("Could not read the local book library."));
+  });
+}
+
+async function listStoredBooks() {
+  const db = await openLibraryDatabase();
+  return new Promise((resolve, reject) => {
+    const request = db.transaction(LIBRARY_BOOKS_STORE, "readonly").objectStore(LIBRARY_BOOKS_STORE).getAll();
+    request.onsuccess = () => resolve(request.result || []);
+    request.onerror = () => reject(request.error || new Error("Could not read the local book library."));
+  });
+}
+
+async function putStoredBook(record) {
+  const db = await openLibraryDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(LIBRARY_BOOKS_STORE, "readwrite");
+    transaction.objectStore(LIBRARY_BOOKS_STORE).put(record);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error("Could not save this book locally."));
+    transaction.onabort = () => reject(transaction.error || new Error("Could not save this book locally."));
+  });
+}
+
+async function deleteStoredBook(id) {
+  const db = await openLibraryDatabase();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(LIBRARY_BOOKS_STORE, "readwrite");
+    transaction.objectStore(LIBRARY_BOOKS_STORE).delete(id);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error("Could not remove this book."));
+    transaction.onabort = () => reject(transaction.error || new Error("Could not remove this book."));
+  });
+}
+
+function validateImportedBook(data) {
+  const fail = (message) => { throw new Error(message); };
+  if (!data || typeof data !== "object" || Array.isArray(data)) fail("The JSON root must be a book object.");
+  if (typeof data.title_es !== "string" || !data.title_es.trim() || typeof data.title_en !== "string" || !data.title_en.trim()) {
+    fail("The book must include title_es and title_en.");
+  }
+  if (data.page_size !== PAGE_SIZE || !Number.isInteger(data.page_count) || data.page_count < 1) {
+    fail(`The book must use the reader's ${PAGE_SIZE.toLocaleString("en-US")}-character page size and include page_count.`);
+  }
+  if (!Array.isArray(data.units) || !data.units.length) fail("The book must contain at least one unit.");
+  const ids = new Set();
+  const claimId = (id) => {
+    if (typeof id !== "string" || !id.trim() || ids.has(id)) fail("The book contains a missing or duplicate unit/page ID.");
+    ids.add(id);
+  };
+  const isImageData = (value) => typeof value === "string" && value.startsWith("data:image/");
+  if (data.cover != null && !isImageData(data.cover)) fail("Imported cover images must be embedded as data:image URLs.");
+  let pageCount = 0;
+  for (const [unitIndex, unit] of data.units.entries()) {
+    if (!unit || typeof unit !== "object") fail(`Unit ${unitIndex + 1} is invalid.`);
+    claimId(unit.id);
+    if (typeof unit.title_es !== "string" || typeof unit.title_en !== "string") fail(`Unit ${unitIndex + 1} needs Spanish and English titles.`);
+    if (typeof unit.kind !== "string" || !Number.isFinite(unit.chars) || unit.chars < 0 || !Number.isFinite(unit.words) || unit.words < 0 ||
+        !Array.isArray(unit.paragraphs) || !Array.isArray(unit.pages) || !unit.pages.length) {
+      fail(`Unit ${unitIndex + 1} is missing paragraphs, character counts, or pages.`);
+    }
+    for (const [paragraphIndex, paragraph] of unit.paragraphs.entries()) {
+      if (!paragraph || !Array.isArray(paragraph.sentences) || !Array.isArray(paragraph.sentences_en) || paragraph.sentences.length !== paragraph.sentences_en.length) {
+        fail(`Paragraph ${paragraphIndex + 1} in unit ${unitIndex + 1} has misaligned sentence arrays.`);
+      }
+      if (paragraph.sentences.some((sentence) => typeof sentence !== "string" || !sentence.trim())) {
+        fail(`Paragraph ${paragraphIndex + 1} in unit ${unitIndex + 1} has an empty source sentence.`);
+      }
+      if (paragraph.sentences_en.some((sentence) => typeof sentence !== "string")) {
+        fail(`Paragraph ${paragraphIndex + 1} in unit ${unitIndex + 1} has an invalid English sentence.`);
+      }
+      if (!Number.isFinite(paragraph.chars) || paragraph.chars < 0) fail(`Paragraph ${paragraphIndex + 1} in unit ${unitIndex + 1} has an invalid character count.`);
+      if (paragraph.images != null && (!Array.isArray(paragraph.images) || paragraph.images.some((image) => !isImageData(image)))) {
+        fail(`Paragraph ${paragraphIndex + 1} in unit ${unitIndex + 1} has external image paths; embed images as data:image URLs.`);
+      }
+    }
+    for (const [pageIndex, page] of unit.pages.entries()) {
+      if (!page || typeof page !== "object") fail(`Page ${pageIndex + 1} in unit ${unitIndex + 1} is invalid.`);
+      claimId(page.id);
+      if (!Number.isInteger(page.global_number) || page.global_number < 1 || !Number.isInteger(page.number) || page.number < 1 || !Number.isFinite(page.chars) || page.chars <= 0 || !page.anchor ||
+          !Number.isInteger(page.anchor.paragraph) || !Number.isInteger(page.anchor.sentence) || !Number.isFinite(page.anchor.offset)) {
+        fail(`Page ${pageIndex + 1} in unit ${unitIndex + 1} has an invalid anchor or page count.`);
+      }
+      const anchorParagraph = unit.paragraphs[page.anchor.paragraph];
+      const anchorSentence = anchorParagraph?.sentences[page.anchor.sentence];
+      if (page.anchor.paragraph < 0 || page.anchor.paragraph >= unit.paragraphs.length || page.anchor.sentence < 0 ||
+          (anchorParagraph?.sentences.length ? page.anchor.sentence >= anchorParagraph.sentences.length : page.anchor.sentence !== 0) ||
+          page.anchor.offset < 0 || (anchorSentence != null && page.anchor.offset > anchorSentence.length)) {
+        fail(`Page ${pageIndex + 1} in unit ${unitIndex + 1} points outside its text.`);
+      }
+      pageCount++;
+    }
+  }
+  if (data.page_count !== pageCount) fail("The book page_count does not match its page records.");
+  return data;
+}
+
+function importedBookId() {
+  const random = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `import-${random}`;
+}
+
+function persistActiveBookId(id) {
+  try { localStorage.setItem(ACTIVE_BOOK_KEY, id); return true; } catch { return false; }
+}
+
+function clearBookHash() {
+  history.replaceState(null, "", `${location.pathname}${location.search}`);
+}
+
+function switchBook(id) {
+  storePosition();
+  if (!persistActiveBookId(id)) {
+    libraryStatus.textContent = "Could not remember the selected book in this browser.";
+    return;
+  }
+  clearBookHash();
+  location.reload();
+}
+
+function createLibraryBookRow({ id, title, subtitle, current, removable }) {
+  const row = document.createElement("li");
+  row.className = "library-book";
+  const label = document.createElement("div");
+  label.className = "library-book-title";
+  label.textContent = title;
+  const small = document.createElement("small");
+  small.textContent = current ? "Currently open" : subtitle;
+  label.append(small);
+  const actions = document.createElement("div");
+  actions.className = "library-book-actions";
+  const open = document.createElement("button");
+  open.type = "button";
+  open.textContent = current ? "Current" : "Open";
+  open.disabled = current;
+  open.addEventListener("click", () => switchBook(id));
+  actions.append(open);
+  if (removable) {
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.addEventListener("click", async () => {
+      if (!window.confirm(`Remove “${title}” from this browser?`)) return;
+      try {
+        if (id === activeBookId) storePosition();
+        await deleteStoredBook(id);
+        if (id === activeBookId) {
+          persistActiveBookId(BUILTIN_BOOK_ID);
+          clearBookHash();
+          location.reload();
+        } else await renderBookLibrary();
+      } catch (error) { libraryStatus.textContent = error.message; }
+    });
+    actions.append(remove);
+  }
+  row.append(label, actions);
+  return row;
+}
+
+async function renderBookLibrary() {
+  libraryList.replaceChildren();
+  libraryStatus.textContent = "";
+  libraryList.append(createLibraryBookRow({
+    id: BUILTIN_BOOK_ID,
+    title: "Las lágrimas de Shiva",
+    subtitle: "Built-in book",
+    current: activeBookId === BUILTIN_BOOK_ID,
+    removable: false,
+  }));
+  try {
+    const records = (await listStoredBooks()).sort((a, b) => b.importedAt - a.importedAt);
+    for (const record of records) {
+      libraryList.append(createLibraryBookRow({
+        id: record.id,
+        title: record.title,
+        subtitle: "Stored in this browser",
+        current: record.id === activeBookId,
+        removable: true,
+      }));
+    }
+  } catch (error) {
+    libraryStatus.textContent = error.message;
+  }
+}
+
+async function importBookFile(file) {
+  if (!file) return;
+  libraryStatus.textContent = "Reading and validating JSON…";
+  try {
+    const data = validateImportedBook(JSON.parse(await file.text()));
+    const id = importedBookId();
+    await putStoredBook({
+      id,
+      title: data.title_en || data.title_es,
+      importedAt: Date.now(),
+      data,
+    });
+    if (!persistActiveBookId(id)) throw new Error("Book saved, but this browser could not remember the selection.");
+    clearBookHash();
+    location.reload();
+  } catch (error) {
+    libraryStatus.textContent = error instanceof SyntaxError ? "This file is not valid JSON." : error.message;
+  } finally {
+    bookFileInput.value = "";
+  }
 }
 
 function defaultReaderSizes() {
@@ -298,6 +546,12 @@ function updateFullscreenState() {
 }
 
 function initializeControls() {
+  libraryButton.addEventListener("click", async () => {
+    await renderBookLibrary();
+    libraryDialog.showModal();
+  });
+  libraryCloseButton.addEventListener("click", () => libraryDialog.close());
+  bookFileInput.addEventListener("change", () => importBookFile(bookFileInput.files?.[0]));
   let savedTheme = null;
   try { savedTheme = localStorage.getItem(THEME_MODE_KEY); } catch {}
   themeModeSelect.value = ["system", "light", "dark"].includes(savedTheme) ? savedTheme : "system";
@@ -872,7 +1126,8 @@ function onReaderSelectionChange() {
 }
 
 function highlightsStorageKey() {
-  return originalUnlocked ? HIGHLIGHTS_KEY : ENGLISH_HIGHLIGHTS_KEY;
+  if (activeBookId === BUILTIN_BOOK_ID) return originalUnlocked ? HIGHLIGHTS_KEY : ENGLISH_HIGHLIGHTS_KEY;
+  return `parallel-reader:books:${activeBookId}:${originalUnlocked ? "highlights" : "english-highlights"}:v1`;
 }
 
 function readSavedHighlights() {
@@ -1147,13 +1402,19 @@ function saveHighlightComment() {
   commentDialog.close();
 }
 
+function positionStorageKey() {
+  return activeBookId === BUILTIN_BOOK_ID
+    ? POSITION_KEY
+    : `parallel-reader:books:${activeBookId}:position:v1`;
+}
+
 function storePosition() {
   const anchor = currentAnchor();
   if (!anchor) return;
   const relativeOffset = Math.max(0, -anchor.getBoundingClientRect().top);
   const pageId = anchor.dataset.pageId;
   try {
-    localStorage.setItem(POSITION_KEY, JSON.stringify({ pageId, offset: relativeOffset }));
+    localStorage.setItem(positionStorageKey(), JSON.stringify({ pageId, offset: relativeOffset }));
   } catch {}
   if (location.hash !== `#${encodeURIComponent(pageId)}`) history.replaceState(null, "", `#${encodeURIComponent(pageId)}`);
 }
@@ -1200,7 +1461,7 @@ function scheduleScrollRelease(delay = 500) {
 
 function restorePosition() {
   let saved;
-  try { saved = JSON.parse(localStorage.getItem(POSITION_KEY) || "null"); } catch { saved = null; }
+  try { saved = JSON.parse(localStorage.getItem(positionStorageKey()) || "null"); } catch { saved = null; }
   const hashId = location.hash ? decodeURIComponent(location.hash.slice(1)) : "";
   const targetId = document.getElementById(hashId) ? hashId : saved?.pageId;
   const target = targetId ? document.getElementById(targetId) : null;
@@ -1382,45 +1643,61 @@ function onScroll() {
 
 async function start() {
   try {
-    const response = await fetch(DATA_URL, { cache: "no-store" });
-    if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
-    book = await response.json();
-    bookDataUrl = DATA_URL;
-    let savedKey = "";
-    try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
-    let passphrase = savedKey || await requestBookKey();
-    if (passphrase) {
-      const loading = reader.querySelector(".loading");
-      if (loading) loading.textContent = "Unlocking Spanish original…";
-      let message = "";
-      while (passphrase) {
-        try {
-          if (!encryptedBookEnvelope) {
-            const encryptedResponse = await fetch(ENCRYPTED_DATA_URL, { cache: "no-store" });
-            if (!encryptedResponse.ok) throw new Error("Encrypted book request failed.");
-            encryptedBookEnvelope = await encryptedResponse.json();
-          }
-          book = await decryptBookEnvelope(encryptedBookEnvelope, passphrase);
-          originalUnlocked = true;
-          savedKey = passphrase;
-          try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch { savedKey = ""; }
-          break;
-        } catch (error) {
-          const networkError = error.message === "Encrypted book request failed.";
-          if (savedKey && passphrase === savedKey && !networkError && error.message !== "Decryption requires HTTPS.") {
-            try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
-            savedKey = "";
-          }
-          message = error.message === "Decryption requires HTTPS."
-            ? error.message
-            : networkError
-              ? "Could not load the encrypted original. Try again or cancel."
-              : "Incorrect access key. Try again or cancel.";
-          passphrase = await requestBookKey(message);
-        }
+    try { activeBookId = localStorage.getItem(ACTIVE_BOOK_KEY) || BUILTIN_BOOK_ID; } catch { activeBookId = BUILTIN_BOOK_ID; }
+    if (activeBookId !== BUILTIN_BOOK_ID) {
+      const record = await getStoredBook(activeBookId);
+      if (record) {
+        book = validateImportedBook(record.data);
+        originalUnlocked = true;
+        bookDataUrl = location.href;
+        clearSavedKeyButton.disabled = true;
+      } else {
+        activeBookId = BUILTIN_BOOK_ID;
+        persistActiveBookId(BUILTIN_BOOK_ID);
+        clearBookHash();
       }
     }
-    clearSavedKeyButton.disabled = !savedKey;
+    if (activeBookId === BUILTIN_BOOK_ID) {
+      const response = await fetch(DATA_URL, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Book data request failed (${response.status})`);
+      book = await response.json();
+      bookDataUrl = DATA_URL;
+      let savedKey = "";
+      try { savedKey = localStorage.getItem(ACCESS_KEY_KEY) || ""; } catch {}
+      let passphrase = savedKey || await requestBookKey();
+      if (passphrase) {
+        const loading = reader.querySelector(".loading");
+        if (loading) loading.textContent = "Unlocking Spanish original…";
+        let message = "";
+        while (passphrase) {
+          try {
+            if (!encryptedBookEnvelope) {
+              const encryptedResponse = await fetch(ENCRYPTED_DATA_URL, { cache: "no-store" });
+              if (!encryptedResponse.ok) throw new Error("Encrypted book request failed.");
+              encryptedBookEnvelope = await encryptedResponse.json();
+            }
+            book = await decryptBookEnvelope(encryptedBookEnvelope, passphrase);
+            originalUnlocked = true;
+            savedKey = passphrase;
+            try { localStorage.setItem(ACCESS_KEY_KEY, passphrase); } catch { savedKey = ""; }
+            break;
+          } catch (error) {
+            const networkError = error.message === "Encrypted book request failed.";
+            if (savedKey && passphrase === savedKey && !networkError && error.message !== "Decryption requires HTTPS.") {
+              try { localStorage.removeItem(ACCESS_KEY_KEY); } catch {}
+              savedKey = "";
+            }
+            message = error.message === "Decryption requires HTTPS."
+              ? error.message
+              : networkError
+                ? "Could not load the encrypted original. Try again or cancel."
+                : "Incorrect access key. Try again or cancel.";
+            passphrase = await requestBookKey(message);
+          }
+        }
+      }
+      clearSavedKeyButton.disabled = !savedKey;
+    }
     reader.classList.toggle("english-only", !originalUnlocked);
     readSavedHighlights();
     bookCharCount = book.units.reduce((sum, unit) => sum + unit.chars, 0);
